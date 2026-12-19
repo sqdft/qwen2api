@@ -17,7 +17,8 @@
 ## 📑 目录
 
 - [它是什么](#-它是什么)
-- [五个通道](#-五个通道)
+- [仓库说明](#-仓库说明)
+- [通道一览](#-通道一览)
 - [主要特性](#-主要特性)
 - [快速开始](#-快速开始)
 - [通道路由规则](#-通道路由规则)
@@ -39,7 +40,20 @@
 
 ---
 
-## 🌐 五个通道
+## 📦 仓库说明
+
+本仓库是清理后的可分享版本，只包含源码、配置模板和构建配置：
+
+- 不包含任何账号、token、cookie、浏览器 profile 或运行日志。
+- `.env`、`data/*`（除 `data_template.json`）、`.tmp/`、`logs/`、`caches/` 都在 `.gitignore` 中；首次运行需自行在面板绑定账号。
+- `data/data_template.json` 只是结构模板，真实账号数据在运行时生成。
+- 请勿把 `.env`、`data/`、`.tmp/` 提交到 Git。
+
+---
+
+## 🌐 通道一览
+
+五个上游站点，六个接入通道（`qwen-cli` 是 Qwen 的子通道）。
 
 | 通道 | 上游站点 | 接入方式 | 模型 id 形式 | 凭证落盘 |
 |---|---|---|---|---|
@@ -86,7 +100,7 @@
 ### 环境要求
 
 - **Node.js 18+**（用到 `AbortSignal.timeout`、`crypto.randomUUID`、`node:test`）
-- **本机已安装 Chrome 或 Edge**：z.ai / Kimi / MiniMax 的绑定窗口、以及 miora 的页面驱动都依赖本机浏览器
+- **运行环境已安装 Chrome 或 Edge**：z.ai / Kimi / MiniMax 的绑定窗口、以及 miora 的页面驱动都依赖真实浏览器
 - 可选：Redis（`DATA_SAVE_MODE=redis` 时需要）、PM2（多进程部署）
 
 ### 安装与启动
@@ -97,19 +111,25 @@ cd qwen2api
 
 npm install
 
+# 构建前端面板（public/dist 不入库；首次运行或前端改动后需要）
+cd public && npm install && npm run build && cd ..
+
 cp .env.example .env
 # 编辑 .env：至少填 API_KEY
 
 npm start
 ```
 
-启动后访问 `http://127.0.0.1:<SERVICE_PORT>/`（默认 `3000`；本机现网实例跑在 `3031`）。用 `API_KEY` 的**第一项**登录面板。
+启动后访问 `http://127.0.0.1:<SERVICE_PORT>/`（默认 `3000`）。用 `API_KEY` 的**第一项**登录面板。
 
 其他启动方式：
 
 ```bash
-npm run dev              # nodemon 热重载
+npm run dev              # 后端 nodemon 热重载
 npm run pm2              # PM2 多进程（进程数取 PM2_INSTANCES）
+
+# 前端开发模式（可选，Vite 默认 6868 端口）
+cd public && npm run dev
 ```
 
 ### 跑测试
@@ -123,7 +143,7 @@ node --test tests/
 ### 最小可用配置
 
 ```bash
-SERVICE_PORT=3031
+SERVICE_PORT=3000
 API_KEY=sk-admin-xxxx,sk-user-yyyy     # 第一项是管理员密钥
 DATA_SAVE_MODE=file                    # 账号/设置持久化到 data/
 PROXY_URL=http://127.0.0.1:7890        # 需要出站代理时填（可选）
@@ -200,6 +220,7 @@ Qwen 通道靠模型名后缀切换能力，`/v1/models` **不会**把这些变�
 | `CACHE_MODE` | `default` | 图片缓存：`default` 内存 / `file` 落 `caches/`（多进程必选） |
 | `MODELS_CACHE_TTL` | `3600` | 模型目录缓存秒数，`0` = 永不过期 |
 | `BATCH_LOGIN_CONCURRENCY` | `5` | 批量添加账号的登录并发数（面板可调） |
+| `ENABLE_STATS_DEBUG_ARCHIVE` | `false` | `true` 时允许 `/api/debug/archiveYesterday` 归档昨日统计调试数据 |
 
 ### 行为开关
 
@@ -234,11 +255,15 @@ Qwen 通道靠模型名后缀切换能力，`/v1/models` **不会**把这些变�
 | `ZAI_ORACLE_COOLDOWN_MS` | `2000` | z.ai 两次请求最小间隔（防连续请求触发验证码），`0` 关闭 |
 | `ZAI_ORACLE_ROTATE_EVERY` | `10` | 同一账号连用多少次后切换下一个 |
 | `ZAI_ORACLE_COMPLETION_TIMEOUT_MS` | `180000` | 单次请求最长等待（含排队） |
+| `ZAI_ORACLE_DEBUG` | — | `1` 时输出 z.ai oracle 调试日志 |
+| `ZAI_ORACLE_MAX_TURNS` | `8` | 单次 z.ai 会话最大轮次 |
 | `KIMI_API_BASE` | `https://www.kimi.com` | Kimi 站点地址 |
 | `KIMI_TIMEOUT_MS` | `120000` | Kimi 单次请求超时 |
 | `KIMI_REFRESH_TOKEN` / `KIMI_TOKEN` | — | 直接用环境变量注入 Kimi 凭证 |
 | `MINIMAX_REGION` | `global` | `global` 或 `cn`（决定 API 域名） |
 | `MINIMAX_API_BASE` | 按区域 | 覆盖 MiniMax API 域名 |
+| `MINIMAX_STREAM_BASE` | 按区域 | 覆盖 MiniMax 流式接口域名 |
+| `MINIMAX_TOKEN` | — | 直接用环境变量注入 MiniMax 凭证 |
 | `MINIMAX_PROXY_URL` | 继承 `PROXY_URL` | MiniMax 专属出站代理 |
 | `MINIMAX_TIMEOUT_MS` | `300000` | MiniMax 单次请求超时 |
 | `MINIMAX_STREAM_HEARTBEAT_MS` | `15000` | 流式心跳间隔 |
@@ -246,6 +271,7 @@ Qwen 通道靠模型名后缀切换能力，`/v1/models` **不会**把这些变�
 | `MIORA_BROWSER_URL` | `https://miora.design/file/735251894274023` | miora 驱动打开的页面 |
 | `MIORA_HEADLESS` | `true` | miora 浏览器是否无头 |
 | `MIORA_TIMEOUT_MS` | `300000` | 单次补全最长等待（UI 自动化较慢，别调太小） |
+| `MIORA_BRIDGE_TIMEOUT_MS` | — | `MIORA_TIMEOUT_MS` 的旧名，保留兼容 |
 | `MIORA_BRIDGE_URL` | — | **兜底开关**：填了则改为转发外部 Miora Bridge，不用本地驱动 |
 | `MIORA_BRIDGE_API_KEY` | — | bridge 模式下对方的 API Key |
 
@@ -264,7 +290,7 @@ Qwen 通道靠模型名后缀切换能力，`/v1/models` **不会**把这些变�
 
 ## 🔑 账号绑定与维护
 
-所有管理端点都要求**管理员密钥**：`Authorization: Bearer <第一项 API_KEY>`。
+面板和大部分账号管理端点使用**管理员密钥**：`Authorization: Bearer <第一项 API_KEY>`。
 
 ### Qwen
 
@@ -351,7 +377,7 @@ Authorization: Bearer sk-your-api-key
 也接受 `x-api-key` 头。第一个 `API_KEY` 是管理员密钥（可访问面板），其余只能调 API。
 
 ```bash
-curl -H "Authorization: Bearer sk-admin-xxxx" http://127.0.0.1:3031/v1/models
+curl -H "Authorization: Bearer sk-admin-xxxx" http://127.0.0.1:3000/v1/models
 ```
 
 ### 模型列表
@@ -436,7 +462,7 @@ Authorization: Bearer sk-your-api-key
 
 ### Function Calling
 
-`/v1/chat/completions` 支持完整 OpenAI 工具协议，五个通道行为一致：
+`/v1/chat/completions` 支持完整 OpenAI 工具协议，各通道行为一致：
 
 - 自动把 `tools[]` 压成 TS 风格签名注入提示词，节省约 70% token
 - 流式先发 `function.name` + 空 `arguments` 头块，随后按 32 字符切片下发 `arguments`
@@ -618,64 +644,49 @@ Qwen 链路的本地会话与上游会话是**一对一绑定**的，持久化�
 
 ## 📁 项目结构
 
-```
+```text
 qwen2api/
-├── src/
-│   ├── server.js                    # Express 入口，挂载全部路由
-│   ├── start.js                     # 智能启动：按 PM2_INSTANCES 选单进程/集群
-│   ├── config/index.js              # 全部环境变量解析（唯一配置源）
-│   │
-│   ├── providers/                   # 五个上游通道，各自独立
-│   │   ├── qwen/                    # auth.js 令牌 / keeper.js 无头浏览器保活
-│   │   ├── kimi/                    # auth / catalog / client / pool / controller / anthropic
-│   │   ├── minimax/                 # auth / client / pool / checkin / har / sign
-│   │   ├── zai/                     # auth / oracle / captcha / pool / client / stream / protocol
-│   │   └── miora/                   # auth / auth-state / browser / controller / models
-│   │
-│   ├── controllers/
-│   │   ├── chat.js                  # Qwen 聊天
-│   │   ├── chat.image.video.js      # 图片/视频生成与编辑
-│   │   ├── anthropic.js             # Anthropic 桥接
-│   │   ├── anthropic.compatibility.js
-│   │   ├── responses.js             # Responses API 转换
-│   │   ├── models.js                # 五通道模型聚合 + 可用性标注
-│   │   └── cli.chat.js              # CLI 通道
-│   │
-│   ├── routes/
-│   │   ├── chat.js                  # /v1/chat/completions + 通道路由
-│   │   ├── anthropic.js             # /v1/messages + 通道路由
-│   │   ├── responses.js             # /v1/responses
-│   │   ├── models.js                # /v1/models、/models、/cli/v1/models
-│   │   ├── accounts.js              # Qwen 账号与绑定
-│   │   ├── kimi-accounts.js         # /api/kimi/*
-│   │   ├── minimax-accounts.js      # /api/minimax/*
-│   │   ├── zai-accounts.js          # /api/zai/*
-│   │   ├── miora-accounts.js        # /api/miora/*
-│   │   ├── settings.js / logs.js / verify.js
-│   │
-│   ├── middlewares/
-│   │   ├── authorization.js         # apiKeyVerify / adminKeyVerify
-│   │   └── chat-middleware.js       # 请求体归一化、chat_type 与思考配置
-│   │
-│   ├── models/models-map.js         # Qwen 模型目录拉取与缓存
-│   └── utils/                       # 账号池、代理、日志、工具提示词、会话存储等
-│
-├── public/                          # Vue 3 + Vite 管理面板
-│   └── src/views/                   # dashboard / chat / statistics / logs / settings / auth
-│
-├── data/                            # 运行时数据（已 gitignore）
-│   ├── data.json                    # Qwen 账号
-│   ├── kimi-accounts.json
-│   ├── minimax-accounts.json
-│   ├── zai-accounts.json
-│   ├── miora-auth.json              # miora 登录态（Cookie + localStorage）
-│   └── upstream-chat-sessions.json  # 会话绑定
-│
-├── .tmp/                            # 浏览器 profile（登录态 + 设备指纹，勿删）
-├── logs/  caches/                   # 日志与图片缓存
-├── tests/                           # node:test 用例
-├── scripts/                         # 模型真实性检测、指纹注入、z.ai 手动验证
-├── docker/                          # Dockerfile 与 compose
+├── src/                              # Node 后端
+│   ├── server.js                     # Express 入口，挂载路由与静态面板
+│   ├── start.js                      # 单进程 / PM2 集群启动
+│   ├── config/index.js               # 环境变量解析（唯一配置源）
+│   ├── providers/                    # 五个上游通道
+│   │   ├── qwen/                     # Qwen 网页链路 + keeper
+│   │   ├── kimi/                     # Kimi 账号池与令牌刷新
+│   │   ├── minimax/                  # MiniMax 账号池、签到、HAR 导入
+│   │   ├── zai/                      # z.ai 浏览器 oracle、验证码、流式输出
+│   │   └── miora/                    # miora 页面自动化
+│   ├── controllers/                  # chat / responses / anthropic / models / 图像视频
+│   ├── routes/                       # OpenAI、Anthropic、各通道管理 API
+│   ├── middlewares/                  # API Key 校验、请求归一化
+│   ├── models/                       # Qwen 模型目录
+│   └── utils/                        # 账号池、代理、日志、会话存储等
+├── public/                           # Vue 3 + Vite 管理面板
+│   ├── src/views/                    # dashboard / chat / statistics / logs / settings / auth
+│   ├── src/components/               # 面板组件
+│   └── dist/                         # 本地构建产物（gitignore，服务启动时使用）
+├── data/
+│   └── data_template.json            # 账号数据结构模板
+├── tests/                            # node:test 用例
+├── scripts/                          # 模型检测 / 指纹注入 / z.ai 手动验证 / 视觉回归
+├── docker/                           # Dockerfile 与 compose
+├── .github/workflows/                # Docker 镜像构建
+├── .env.example                      # 环境变量模板
+└── README.md
+```
+
+本地运行时目录（`gitignore`，不随仓库发布）：
+
+```text
+.env                  # 本地配置（含 API_KEY；不要提交）
+data/*                # 账号、token、cookie、会话绑定（data_template.json 除外）
+.tmp/                 # 浏览器 profile（登录态 + 设备指纹，勿删）
+logs/                 # 运行日志
+caches/               # 图片缓存（CACHE_MODE=file）
+public/dist/          # 前端构建产物
+node_modules/         # 后端依赖
+public/node_modules/  # 前端依赖
+package-lock.json     # 依赖锁文件（当前被 .gitignore 忽略）
 ```
 
 > ⚠️ `.tmp/` 与 `data/` 不是缓存，是**账号登录态**。删掉 `.tmp/` 下被引用的 profile 等于对应账号掉线，必须重新绑定。删除前先确认引用关系。
