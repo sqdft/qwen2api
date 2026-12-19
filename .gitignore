@@ -1,0 +1,79 @@
+# ===== 依赖 =====
+node_modules/
+jspm_packages/
+.yarn/
+.pnp.*
+package-lock.json
+
+# ===== 环境变量与密钥（禁止提交真实凭据） =====
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ===== 运行时数据与缓存（账号 / token / 图片缓存） =====
+/data/*
+!/data/data_template.json
+caches/
+.cache/
+tmp/
+.tmp/
+temp/
+*.tmp
+
+# ===== 日志 =====
+logs/
+*.log
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ===== 构建产物 =====
+/public/dist
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# ===== 测试与覆盖率 =====
+coverage/
+.nyc_output/
+tests/fixtures/
+
+# ===== 运行时进程文件 =====
+*.pid
+*.pid.lock
+*.seed
+.pm2/
+
+# ===== 打包与部署 =====
+pkg_dist/
+.vercel
+docker-compose.override.yml
+
+# ===== 编辑器与操作系统 =====
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== 本地调试 / AI 工具产物 =====
+.codex-run/
+.codex/
+.claude/
+AGENTS.md
+*.local.js
+*.local.json
+
+# ===== WorkBuddy AI 工作区（含本地记忆，禁止提交） =====
+.workbuddy-ai/
+
+# ===== 本地私有文档（含账号/本地环境信息，禁止推送） =====
+docs/
