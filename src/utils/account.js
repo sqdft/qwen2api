@@ -112,12 +112,7 @@ class Account {
             await this.loadAccountTokens()
 
             // 设置定期刷新令牌
-            if (config.autoRefresh) {
-                this.refreshInterval = setInterval(
-                    () => this.autoRefreshTokens(),
-                    (config.autoRefreshInterval || 21600) * 1000 // 默认6小时
-                )
-            }
+            this.applyAutoRefreshSchedule()
 
             this.isInitialized = true
             logger.success(`账户管理器初始化完成，共加载 ${this.accountTokens.length} 个账户`, 'ACCOUNT')
@@ -637,6 +632,24 @@ class Account {
         return false
     }
 
+    /**
+     * 按当前 config.autoRefresh / autoRefreshInterval 重建令牌刷新定时器。
+     * 初始化与 Web 设置变更都走这里，避免「改了开关但旧定时器还在跑 / 新定时器没建」。
+     */
+    applyAutoRefreshSchedule() {
+        if (this.refreshInterval) {
+            clearInterval(this.refreshInterval)
+            this.refreshInterval = null
+        }
+        if (config.autoRefresh) {
+            const seconds = Math.max(1, Number(config.autoRefreshInterval) || 21600)
+            this.refreshInterval = setInterval(
+                () => this.autoRefreshTokens(),
+                seconds * 1000
+            )
+        }
+    }
+
     // 更新销毁方法，清除定时器
     destroy() {
         if (this.saveInterval) {
@@ -644,6 +657,7 @@ class Account {
         }
         if (this.refreshInterval) {
             clearInterval(this.refreshInterval)
+            this.refreshInterval = null
         }
     }
 
@@ -883,11 +897,40 @@ class Account {
     }
 
     /**
-     * 重置账户失败计数
+     * 重置账户失败计数（解除冷却 / 风控冷却）
      * @param {string} email - 邮箱地址
      */
     resetAccountFailures(email) {
         this.accountRotator.resetFailures(email)
+    }
+
+    /**
+     * 启用 / 停用账号（停用后不参与轮询，凭据与统计保留）
+     * @param {string} email - 邮箱地址
+     * @param {boolean} enabled - 是否启用
+     * @returns {Promise<boolean>}
+     */
+    async setAccountEnabled(email, enabled) {
+        try {
+            const account = this.accountTokens.find(acc => acc.email === email)
+            if (!account) return false
+            const next = enabled !== false
+            const prev = account.enabled !== false
+            if (prev === next) return true
+            account.enabled = next
+            const saved = await this.dataPersistence.saveAccount(email, { enabled: next })
+            if (!saved) {
+                account.enabled = prev
+                logger.error(`账户 ${email} 启停状态持久化失败，已回滚内存数据`, 'ACCOUNT')
+                return false
+            }
+            this.accountRotator.setAccounts(this.accountTokens)
+            logger.info(`账户 ${email} 已${next ? '启用' : '停用'}`, 'ACCOUNT')
+            return true
+        } catch (error) {
+            logger.error(`更新账户 ${email} 启停状态失败`, 'ACCOUNT', '', error)
+            return false
+        }
     }
 
     /**

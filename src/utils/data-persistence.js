@@ -239,6 +239,7 @@ class DataPersistence {
     if (accountData.token !== undefined) merged.token = accountData.token
     if (accountData.expires !== undefined) merged.expires = accountData.expires
     if (accountData.proxy !== undefined) merged.proxy = accountData.proxy ?? null
+    if (accountData.enabled !== undefined) merged.enabled = accountData.enabled !== false
     if (accountData.stats !== undefined) merged.stats = accountData.stats
     if (accountData.statsHistory !== undefined) merged.statsHistory = accountData.statsHistory
     // qwen 通道：绑定窗口抓取的「真实 cookie 罐 + 短期 access_token」（见 src/utils/qwen-headers.js）
@@ -285,6 +286,7 @@ class DataPersistence {
       token: account.token,
       expires: account.expires,
       proxy: account.proxy ?? null,
+      enabled: account.enabled !== false,
       stats: account.stats ?? undefined,
       statsHistory: account.statsHistory ?? undefined
     }))

@@ -12,6 +12,8 @@ const {
     isSecurityChallengePayload,
     createSecurityChallengeError
 } = require('../utils/security-challenge.js')
+const usageLedger = require('../utils/usage-ledger.js')
+const { getRequestModel } = require('../utils/request-context.js')
 
 /**
  * 设置响应头
@@ -117,14 +119,16 @@ const buildRequiredRetryHint = (toolChoice) => {
  */
 const attributeChatUsage = (account, usage) => {
     if (!account || !account.email || !usage) return
+    const input = Number(usage.prompt_tokens) || 0
+    const output = Number(usage.completion_tokens) || 0
     try {
-        accountManager.accumulateStats(account.email, 'chat', {
-            input: Number(usage.prompt_tokens) || 0,
-            output: Number(usage.completion_tokens) || 0
-        })
+        accountManager.accumulateStats(account.email, 'chat', { input, output })
     } catch (e) {
         // 静默——stats 累计失败不应中断响应
     }
+    try {
+        usageLedger.record({ model: getRequestModel(), channel: 'qwen', input, output, calls: 1 })
+    } catch (_) {}
 }
 
 const handleStreamResponse = async (res, response, enable_thinking, enable_web_search, requestBody = null, options = {}) => {

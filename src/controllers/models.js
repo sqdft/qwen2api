@@ -13,6 +13,7 @@ const kimiPool = require('../providers/kimi/pool.js')
 const minimaxPool = require('../providers/minimax/pool.js')
 const zaiPool = require('../providers/zai/pool.js')
 const { loadAuthState } = require('../providers/miora/auth-state.js')
+const config = require('../config/index.js')
 
 /**
  * 模型列表策略：
@@ -135,6 +136,9 @@ const collectChannelHealth = () => ({
 
 const channelOfModel = model => {
     const id = String(model?.id || '')
+    // 别名：以第一个候选的通道作为展示/可用性通道
+    const targets = config.modelAliases?.[id]
+    if (Array.isArray(targets) && targets.length) return channelOfModel({ id: targets[0] })
     if (isZaiModel(id)) return 'zai'
     if (isKimiModel(id)) return 'kimi'
     if (isMinimaxModel(id)) return 'minimax'
@@ -142,17 +146,32 @@ const channelOfModel = model => {
     return 'qwen'
 }
 
-/** 单模型级标记维持原语义（模型自带 available 时优先） */
+/** 把配置里的模型别名作为虚拟模型追加到目录 */
+const aliasModels = () => Object.entries(config.modelAliases || {}).map(([alias, targets]) => ({
+    id: alias,
+    name: alias,
+    upstream_id: alias,
+    display_name: `${alias} (alias)`,
+    object: 'model',
+    created: 0,
+    owned_by: 'alias',
+    _aliasTargets: Array.isArray(targets) ? targets : []
+}))
+
+/** 单模型级标记维持原语义（模型自带 available 时优先）；别名看任一候选是否可用 */
 const annotateAvailability = (models, health) => models.map(model => {
+    const targets = model._aliasTargets
     const channel = channelOfModel(model)
-    const channelAvailable = (health[channel]?.available || 0) > 0
+    const channelAvailable = targets?.length
+        ? targets.some(target => (health[channelOfModel({ id: target })]?.available || 0) > 0)
+        : (health[channel]?.available || 0) > 0
     const available = model.available !== undefined ? Boolean(model.available) : channelAvailable
     return {
         ...model,
         available,
         unavailable_reason: available
             ? null
-            : (model.unavailable_reason || CHANNEL_UNAVAILABLE_REASON[channel] || null)
+            : (model.unavailable_reason || (targets?.length ? '别名候选均不可用' : (CHANNEL_UNAVAILABLE_REASON[channel] || null)))
     }
 })
 
@@ -199,7 +218,7 @@ const fetchMerged = async () => {
         withTimeout(getZaiModels().catch(() => []), SOURCE_TIMEOUT_MS),
         withTimeout(getMioraModels().catch(() => []), SOURCE_TIMEOUT_MS)
     ])
-    const merged = [...buildDetectedModelList(qwenModels), ...kimiModels, ...minimaxModels, ...zaiModels, ...mioraModels]
+    const merged = [...buildDetectedModelList(qwenModels), ...kimiModels, ...minimaxModels, ...zaiModels, ...mioraModels, ...aliasModels()]
     // 以 qwen 列表为准去重（qwen 侧出现同名模型时 z.ai 条目让位）
     const seen = new Set()
     const deduped = merged.filter(model => {

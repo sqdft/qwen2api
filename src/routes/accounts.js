@@ -309,7 +309,8 @@ router.get('/getAllAccounts', adminKeyVerify, async (req, res) => {
         password: account.password,
         token: maskAccountToken(account.token),
         expires: account.expires,
-        proxy: account.proxy ?? null
+        proxy: account.proxy ?? null,
+        enabled: account.enabled !== false
       }
     })
 
@@ -733,7 +734,7 @@ router.get('/statsHistory', adminKeyVerify, async (req, res) => {
       return { email: account.email, history }
     })
 
-    // Kimi / MiniMax 账号池作为伪账号并入（kimi:/minimax: 前缀）；z.ai 池暂不接入
+    // Kimi / MiniMax / z.ai / miora 作为伪账号并入（kimi:/minimax:/zai:/miora: 前缀）
     try {
       await kimiPool.ready()
       accounts.push(...kimiPool.getDailyHistoryAccounts())
@@ -745,6 +746,19 @@ router.get('/statsHistory', adminKeyVerify, async (req, res) => {
       accounts.push(...minimaxPool.getDailyHistoryAccounts())
     } catch (error) {
       logger.error('合并 MiniMax 用量历史失败', 'ACCOUNT', '', error)
+    }
+    try {
+      const zaiPool = require('../providers/zai/pool.js')
+      await zaiPool.ready()
+      accounts.push(...zaiPool.getDailyHistoryAccounts())
+    } catch (error) {
+      logger.error('合并 z.ai 用量历史失败', 'ACCOUNT', '', error)
+    }
+    try {
+      const mioraStats = require('../providers/miora/stats.js')
+      accounts.push(...mioraStats.getDailyHistoryAccounts())
+    } catch (error) {
+      logger.error('合并 miora 用量历史失败', 'ACCOUNT', '', error)
     }
 
     res.json({ today, accounts })
@@ -915,6 +929,110 @@ router.post('/qwen/keeperRefresh', adminKeyVerify, async (req, res) => {
       cookieCount: fresh.cookies ? fresh.cookies.split(';').length : 0
     })
   } catch (error) {
+    res.status(500).json({ ok: false, error: error.message })
+  }
+})
+
+/**
+ * POST /toggleAccount — 启用 / 停用 Qwen 账号（停用后不参与轮询）
+ */
+router.post('/toggleAccount', adminKeyVerify, async (req, res) => {
+  try {
+    const { email, enabled } = req.body || {}
+    if (!email) return res.status(400).json({ error: '邮箱不能为空' })
+    const ok = await accountManager.setAccountEnabled(email, enabled)
+    if (!ok) return res.status(404).json({ error: '账号不存在或状态更新失败' })
+    res.json({ ok: true, email, enabled: enabled !== false })
+  } catch (error) {
+    logger.error('切换账号启停状态失败', 'ACCOUNT', '', error)
+    res.status(500).json({ error: error.message })
+  }
+})
+
+/**
+ * POST /resetAccount — 清除 Qwen 账号的冷却与风控标记
+ */
+router.post('/resetAccount', adminKeyVerify, async (req, res) => {
+  try {
+    const { email } = req.body || {}
+    if (!email) return res.status(400).json({ error: '邮箱不能为空' })
+    const account = accountManager.getAllAccountKeys().find(item => item.email === email)
+    if (!account) return res.status(404).json({ error: '账号不存在' })
+    accountManager.resetAccountFailures(email)
+    res.json({ ok: true, email, message: '已解除冷却/风控标记' })
+  } catch (error) {
+    logger.error('解除账号冷却失败', 'ACCOUNT', '', error)
+    res.status(500).json({ error: error.message })
+  }
+})
+
+/**
+ * POST /probeAccount — 轻量在线探测单个 Qwen 账号是否可用
+ * 只做本地/凭据层检查（令牌有效期、绑定 profile、keeper 取新鲜凭据），不发聊天请求、不触发风控。
+ */
+router.post('/probeAccount', adminKeyVerify, async (req, res) => {
+  try {
+    const { email } = req.body || {}
+    if (!email) return res.status(400).json({ error: '邮箱不能为空' })
+    const account = accountManager.getAllAccountKeys().find(item => item.email === email)
+    if (!account) return res.status(404).json({ ok: false, error: '账号不存在' })
+
+    const now = Date.now()
+    const tokenExpired = Boolean(account.expires) && Number(account.expires) * 1000 <= now
+    const result = { ok: true, email, enabled: account.enabled !== false, tokenExpired, checks: [] }
+
+    if (account.enabled === false) {
+      result.checks.push({ name: 'enabled', ok: false, detail: '账号已被手动停用' })
+    } else {
+      result.checks.push({ name: 'enabled', ok: true, detail: '账号已启用' })
+    }
+
+    if (tokenExpired) {
+      result.checks.push({ name: 'token', ok: false, detail: 'JWT 已过期，需要刷新或重新绑定' })
+    } else if (account.token) {
+      const remain = Math.max(0, Math.floor(Number(account.expires || 0) - now / 1000))
+      result.checks.push({ name: 'token', ok: true, detail: `JWT 有效，剩余约 ${Math.ceil(remain / 3600)} 小时` })
+    } else {
+      result.checks.push({ name: 'token', ok: false, detail: '没有可用令牌' })
+    }
+
+    try {
+      const { profileDirFor } = require('../providers/qwen/auth.js')
+      const fs = require('fs')
+      const hasProfile = fs.existsSync(profileDirFor(email))
+      result.checks.push({ name: 'profile', ok: hasProfile, detail: hasProfile ? '绑定 profile 存在' : '缺少绑定 profile（keeper 无法自愈凭据）' })
+      if (hasProfile) {
+        const keeper = require('../providers/qwen/keeper.js')
+        const fresh = await keeper.ensureCredentials(account)
+        if (fresh) {
+          const remainSec = Math.max(0, fresh.expires - Math.floor(now / 1000))
+          result.checks.push({ name: 'keeper', ok: true, detail: `keeper 已提供新鲜凭据（约 ${Math.ceil(remainSec / 60)} 分钟）` })
+        } else {
+          result.checks.push({ name: 'keeper', ok: false, detail: 'keeper 未能取到新鲜凭据' })
+        }
+      }
+    } catch (error) {
+      result.checks.push({ name: 'keeper', ok: false, detail: error.message })
+    }
+
+    const rotatorStats = accountManager.accountRotator.getStats()
+    const usage = rotatorStats.usageStats?.[email] || {}
+    result.available = result.checks.every(item => item.ok)
+    result.cooldown = {
+      cooldownEndsAt: usage.cooldownEndsAt || null,
+      securityChallengeUntil: usage.securityChallengeUntil || null
+    }
+    if (usage.cooldownEndsAt && usage.cooldownEndsAt > now) {
+      result.available = false
+      result.checks.push({ name: 'cooldown', ok: false, detail: `处于冷却期，剩余 ${Math.ceil((usage.cooldownEndsAt - now) / 1000)} 秒` })
+    } else if (usage.securityChallengeUntil && usage.securityChallengeUntil > now) {
+      result.available = false
+      result.checks.push({ name: 'captcha', ok: false, detail: `风控冷却中，剩余 ${Math.ceil((usage.securityChallengeUntil - now) / 1000)} 秒` })
+    }
+
+    res.json(result)
+  } catch (error) {
+    logger.error('探测账号失败', 'ACCOUNT', '', error)
     res.status(500).json({ ok: false, error: error.message })
   }
 })

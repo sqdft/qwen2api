@@ -103,9 +103,15 @@
 
       <!-- 运行参数 -->
       <section>
-        <div class="mb-3 flex items-baseline gap-2">
+        <div class="mb-3 flex flex-wrap items-baseline gap-2">
           <h2 class="section-title">{{ t('settings.runtimeTitle') }}</h2>
           <span class="text-xs text-slate-400">{{ t('settings.runtimeHint') }}</span>
+          <span class="badge" :class="persistenceAvailable ? 'badge-ok' : 'badge-warn'">
+            {{ persistenceAvailable ? t('settings.persistenceOn') : t('settings.persistenceOff') }}
+          </span>
+        </div>
+        <div v-if="!persistenceAvailable" class="alert alert-bad mb-4">
+          {{ t('settings.persistenceOffHint') }}
         </div>
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           <!-- 自动刷新 -->
@@ -216,6 +222,24 @@
             <div class="mt-auto flex justify-end border-t border-slate-200/70 pt-3">
               <button type="button" class="btn btn-primary btn-sm" :disabled="savingKey === 'saveRetryConfig'" @click="saveRetryConfig"><span v-if="savingKey === 'saveRetryConfig'" class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>{{ savingKey === 'saveRetryConfig' ? t('settings.saving') : t('settings.save') }}</button>
             </div>
+          </div>
+        </div>
+
+        <!-- 模型别名 / 自动降级 -->
+        <div class="panel panel-pad mt-4 flex flex-col gap-3">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h3 class="card-title">{{ t('settings.modelAliasesTitle') }}</h3>
+              <p class="field-hint">{{ t('settings.modelAliasesHint') }}</p>
+            </div>
+            <span class="badge badge-info">{{ t('settings.modelAliasesBadge') }}</span>
+          </div>
+          <textarea v-model="modelAliasesText" rows="6" class="field font-mono text-xs leading-6" :placeholder="modelAliasesPlaceholder"></textarea>
+          <div class="flex justify-end border-t border-slate-200/70 pt-3">
+            <button type="button" class="btn btn-primary btn-sm" :disabled="savingKey === 'saveModelAliases'" @click="saveModelAliases">
+              <span v-if="savingKey === 'saveModelAliases'" class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+              {{ savingKey === 'saveModelAliases' ? t('settings.saving') : t('settings.save') }}
+            </button>
           </div>
         </div>
       </section>
@@ -349,8 +373,22 @@ const settings = ref({
     legacyReasoningInContent: false,
     searchInfoMode: 'table',
     chatRetryCount: 1,
-    chatRetryBackoffMs: 400
+    chatRetryBackoffMs: 400,
+    dataSaveMode: 'none',
+    persistenceAvailable: false
 })
+const modelAliasesText = ref('{}')
+const modelAliasesPlaceholder = `{\n  "gpt-4o": ["glm-5.2", "kimi-k2.5", "Qwen3.6-Plus"]\n}`
+
+// 保存反馈：后端返回 persisted=false 时提示「仅本次运行生效」，不再静默假成功
+const notifySaved = (okMessage, response) => {
+    const persisted = response?.data?.persisted
+    if (persisted === false) {
+        showToast(`${okMessage}（${t('settings.notPersisted')}）`, 'warning')
+    } else {
+        showToast(okMessage)
+    }
+}
 
 const showAddKeyModal = ref(false)
 const newApiKey = ref('')
@@ -478,6 +516,9 @@ const loadSettings = async () => {
         settings.value.searchInfoMode = res.data.searchInfoMode
         if (res.data.chatRetryCount !== undefined) settings.value.chatRetryCount = res.data.chatRetryCount
         if (res.data.chatRetryBackoffMs !== undefined) settings.value.chatRetryBackoffMs = res.data.chatRetryBackoffMs
+        settings.value.dataSaveMode = res.data.dataSaveMode || 'none'
+        settings.value.persistenceAvailable = Boolean(res.data.persistenceAvailable)
+        modelAliasesText.value = JSON.stringify(res.data.modelAliases || {}, null, 2)
     } catch (error) {
         console.error('loadSettings error:', error)
     }
@@ -486,13 +527,13 @@ const loadSettings = async () => {
 const saveAutoRefresh = async () => {
     savingKey.value = 'saveAutoRefresh'
     try {
-        await axios.post('/api/setAutoRefresh', {
+        const res = await axios.post('/api/setAutoRefresh', {
             autoRefresh: settings.value.autoRefresh,
             autoRefreshInterval: settings.value.autoRefreshInterval
         }, {
             headers: adminHeaders()
         })
-        showToast(t('smsg.autoRefreshSaved'))
+        notifySaved(t('smsg.autoRefreshSaved'), res)
     } catch (error) {
         showToast(t('smsg.autoRefreshFailed') + error.message, 'error')
     } finally {
@@ -502,12 +543,12 @@ const saveAutoRefresh = async () => {
 const saveBatchLoginConcurrency = async () => {
     savingKey.value = 'saveBatchLoginConcurrency'
     try {
-        await axios.post('/api/setBatchLoginConcurrency', {
+        const res = await axios.post('/api/setBatchLoginConcurrency', {
             batchLoginConcurrency: settings.value.batchLoginConcurrency
         }, {
             headers: adminHeaders()
         })
-        showToast(t('smsg.batchSaved'))
+        notifySaved(t('smsg.batchSaved'), res)
     } catch (error) {
         showToast(t('smsg.batchFailed') + error.message, 'error')
     } finally {
@@ -517,10 +558,10 @@ const saveBatchLoginConcurrency = async () => {
 const saveOutThink = async () => {
     savingKey.value = 'saveOutThink'
     try {
-        await axios.post('/api/setOutThink', { outThink: settings.value.outThink }, {
+        const res = await axios.post('/api/setOutThink', { outThink: settings.value.outThink }, {
             headers: adminHeaders()
         })
-        showToast(t('smsg.thinkSaved'))
+        notifySaved(t('smsg.thinkSaved'), res)
     } catch (error) {
         showToast(t('smsg.thinkFailed') + error.message, 'error')
     } finally {
@@ -530,10 +571,10 @@ const saveOutThink = async () => {
 const saveMinimaxThinking = async () => {
     savingKey.value = 'saveMinimaxThinking'
     try {
-        await axios.post('/api/setMinimaxThinking', { minimaxThinking: settings.value.minimaxThinking }, {
+        const res = await axios.post('/api/setMinimaxThinking', { minimaxThinking: settings.value.minimaxThinking }, {
             headers: adminHeaders()
         })
-        showToast(t('smsg.minimaxThinkingSaved'))
+        notifySaved(t('smsg.minimaxThinkingSaved'), res)
     } catch (error) {
         showToast(t('smsg.minimaxThinkingFailed') + error.message, 'error')
     } finally {
@@ -543,10 +584,10 @@ const saveMinimaxThinking = async () => {
 const saveLegacyReasoning = async () => {
     savingKey.value = 'saveLegacyReasoning'
     try {
-        await axios.post('/api/setLegacyReasoning', { legacyReasoningInContent: settings.value.legacyReasoningInContent }, {
+        const res = await axios.post('/api/setLegacyReasoning', { legacyReasoningInContent: settings.value.legacyReasoningInContent }, {
             headers: adminHeaders()
         })
-        showToast(t('smsg.legacyReasoningSaved'))
+        notifySaved(t('smsg.legacyReasoningSaved'), res)
     } catch (error) {
         showToast(t('smsg.legacyReasoningFailed') + error.message, 'error')
     } finally {
@@ -556,26 +597,50 @@ const saveLegacyReasoning = async () => {
 const saveSearchInfoMode = async () => {
     savingKey.value = 'saveSearchInfoMode'
     try {
-        await axios.post('/api/search-info-mode', { searchInfoMode: settings.value.searchInfoMode }, {
+        const res = await axios.post('/api/search-info-mode', { searchInfoMode: settings.value.searchInfoMode }, {
             headers: adminHeaders()
         })
-        showToast(t('smsg.searchModeSaved'))
+        notifySaved(t('smsg.searchModeSaved'), res)
     } catch (error) {
         showToast(t('smsg.searchModeFailed') + error.message, 'error')
     } finally {
         savingKey.value = ''
     }
 }
+const saveModelAliases = async () => {
+    savingKey.value = 'saveModelAliases'
+    try {
+        let parsed
+        try {
+            parsed = JSON.parse(modelAliasesText.value || '{}')
+        } catch (error) {
+            showToast(t('smsg.modelAliasesInvalid'), 'error')
+            return
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            showToast(t('smsg.modelAliasesInvalid'), 'error')
+            return
+        }
+        const res = await axios.post('/api/setModelAliases', { modelAliases: parsed }, { headers: adminHeaders() })
+        modelAliasesText.value = JSON.stringify(res.data?.modelAliases || {}, null, 2)
+        notifySaved(t('smsg.modelAliasesSaved'), res)
+    } catch (error) {
+        showToast(t('smsg.modelAliasesFailed') + (error.response?.data?.error || error.message), 'error')
+    } finally {
+        savingKey.value = ''
+    }
+}
+
 const saveRetryConfig = async () => {
     savingKey.value = 'saveRetryConfig'
     try {
-        await axios.post('/api/setRetryConfig', {
+        const res = await axios.post('/api/setRetryConfig', {
             chatRetryCount: settings.value.chatRetryCount,
             chatRetryBackoffMs: settings.value.chatRetryBackoffMs
         }, {
             headers: adminHeaders()
         })
-        showToast(t('smsg.retrySaved'))
+        notifySaved(t('smsg.retrySaved'), res)
     } catch (error) {
         showToast(t('smsg.retryFailed') + (error.response?.data?.error || error.message), 'error')
     } finally {

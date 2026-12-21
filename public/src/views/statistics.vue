@@ -11,6 +11,10 @@
           {{ opt.label }}
         </button>
       </div>
+      <div class="flex items-center gap-1.5">
+        <button type="button" class="btn btn-soft btn-sm" @click="exportCsv">{{ t('stats.export.csv') }}</button>
+        <button type="button" class="btn btn-soft btn-sm" @click="exportJson">{{ t('stats.export.json') }}</button>
+      </div>
     </template>
 
     <StateBlock v-if="loading" type="loading" class="min-h-[320px]" :title="t('stats.loading')" />
@@ -18,6 +22,83 @@
 
     <div v-else class="space-y-5">
       <StatsTotals :totals="aggregateTotals" :daily="aggregateDaily" />
+
+      <!-- 按通道汇总 -->
+      <section class="panel panel-pad">
+        <div class="panel-hd">
+          <div>
+            <h2 class="panel-title">{{ t('stats.byChannel.title') }}</h2>
+            <p class="panel-sub">{{ t('stats.byChannel.hint') }}</p>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="daily-table min-w-[640px] w-full">
+            <thead>
+              <tr>
+                <th>{{ t('stats.byChannel.channel') }}</th>
+                <th>{{ t('stats.totals.chatInput') }}</th>
+                <th>{{ t('stats.totals.chatOutput') }}</th>
+                <th>{{ t('stats.totals.cliInput') }}</th>
+                <th>{{ t('stats.totals.cliOutput') }}</th>
+                <th>{{ t('stats.byChannel.totalTokens') }}</th>
+                <th>{{ t('stats.byChannel.share') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in channelRows" :key="row.channel">
+                <td class="font-semibold text-slate-800">{{ row.channel }}</td>
+                <td class="number-cell text-blue-700">{{ formatNumber(row.chatInput) }}</td>
+                <td class="number-cell text-emerald-700">{{ formatNumber(row.chatOutput) }}</td>
+                <td class="number-cell text-indigo-700">{{ formatNumber(row.cliInput) }}</td>
+                <td class="number-cell text-teal-700">{{ formatNumber(row.cliOutput) }}</td>
+                <td class="number-cell font-bold text-slate-900">{{ formatNumber(row.totalTokens) }}</td>
+                <td class="number-cell text-slate-600">{{ row.share }}%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 用量台账：按 Key / 模型 / 通道 -->
+      <section class="panel panel-pad">
+        <div class="panel-hd">
+          <div>
+            <h2 class="panel-title">{{ t('stats.ledger.title') }}</h2>
+            <p class="panel-sub">{{ t('stats.ledger.hint') }}</p>
+          </div>
+          <div class="flex gap-1 rounded-xl border border-slate-200 bg-white/70 p-1">
+            <button v-for="opt in ledgerGroups" :key="opt.value" type="button"
+                    class="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+                    :class="ledgerGroup === opt.value ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-indigo-600'"
+                    @click="ledgerGroup = opt.value">{{ opt.label }}</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="daily-table min-w-[640px] w-full">
+            <thead>
+              <tr>
+                <th>{{ t('stats.ledger.dimension') }}</th>
+                <th>{{ t('stats.totals.chatInput') }}</th>
+                <th>{{ t('stats.totals.chatOutput') }}</th>
+                <th>{{ t('stats.ledger.calls') }}</th>
+                <th>{{ t('stats.byChannel.totalTokens') }}</th>
+                <th>{{ t('stats.byChannel.share') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in ledgerRows" :key="row.key">
+                <td class="font-semibold text-slate-800">{{ row.key }}</td>
+                <td class="number-cell text-blue-700">{{ formatNumber(row.input) }}</td>
+                <td class="number-cell text-emerald-700">{{ formatNumber(row.output) }}</td>
+                <td class="number-cell text-amber-700">{{ formatNumber(row.calls) }}</td>
+                <td class="number-cell font-bold text-slate-900">{{ formatNumber(row.totalTokens) }}</td>
+                <td class="number-cell text-slate-600">{{ row.share }}%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="!ledgerRows.length" class="px-2 py-6 text-center text-sm text-slate-400">{{ t('stats.ledger.empty') }}</div>
+      </section>
 
       <StatsDailyDetail
         :daily="aggregateDaily"
@@ -38,7 +119,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import axios from 'axios'
 import AppShell from '../components/AppShell.vue'
@@ -142,6 +223,133 @@ const aggregateTotals = computed(() => aggregateDaily.value.reduce((acc, d) => (
   cliCalls: acc.cliCalls + d.cliCalls
 }), { chatInput: 0, chatOutput: 0, cliInput: 0, cliOutput: 0, cliCalls: 0 }))
 
+// 账号 email 前缀 → 通道：qwen 账号没有前缀；其他通道伪账号形如 kimi:xxx / minimax:xxx / zai:xxx / miora:xxx
+const channelOfAccount = (email) => {
+  const raw = String(email || '')
+  const idx = raw.indexOf(':')
+  if (idx <= 0) return 'qwen'
+  const prefix = raw.slice(0, idx).toLowerCase()
+  return ['qwen', 'kimi', 'minimax', 'zai', 'miora'].includes(prefix) ? prefix : 'qwen'
+}
+
+const channelRows = computed(() => {
+  const map = new Map()
+  for (const acc of accounts.value) {
+    const channel = channelOfAccount(acc.email)
+    if (!map.has(channel)) map.set(channel, { channel, chatInput: 0, chatOutput: 0, cliInput: 0, cliOutput: 0 })
+    const row = map.get(channel)
+    for (const date of dateRange.value) {
+      const entry = (acc.history || {})[date]
+      if (!entry) continue
+      row.chatInput += Number(entry.chat?.input) || 0
+      row.chatOutput += Number(entry.chat?.output) || 0
+      row.cliInput += Number(entry.cli?.input) || 0
+      row.cliOutput += Number(entry.cli?.output) || 0
+    }
+  }
+  const rows = [...map.values()].map(row => ({
+    ...row,
+    totalTokens: row.chatInput + row.chatOutput + row.cliInput + row.cliOutput
+  }))
+  const grandTotal = rows.reduce((sum, row) => sum + row.totalTokens, 0)
+  return rows
+    .map(row => ({ ...row, share: grandTotal > 0 ? Math.round(row.totalTokens / grandTotal * 1000) / 10 : 0 }))
+    .sort((a, b) => b.totalTokens - a.totalTokens)
+})
+
+const formatNumber = value => new Intl.NumberFormat('zh-CN').format(Number(value) || 0)
+
+// ===== 用量台账（按 Key / 模型 / 通道） =====
+const ledgerGroup = ref('channel')
+const ledgerRows = ref([])
+const ledgerGroups = computed(() => [
+  { value: 'channel', label: t('stats.ledger.byChannel') },
+  { value: 'model', label: t('stats.ledger.byModel') },
+  { value: 'key', label: t('stats.ledger.byKey') }
+])
+
+const loadLedger = async () => {
+  try {
+    const range = dateRange.value
+    const from = range[0]
+    const to = range[range.length - 1]
+    const res = await axios.get('/api/stats/breakdown', {
+      params: { from, to, groupBy: ledgerGroup.value },
+      headers: { Authorization: localStorage.getItem('apiKey') || '' }
+    })
+    ledgerRows.value = res.data?.rows || []
+  } catch (error) {
+    ledgerRows.value = []
+  }
+}
+
+watch(ledgerGroup, loadLedger)
+watch(dateRange, loadLedger)
+
+// 导出：把当前时间段的按账号/按日数据下载为 CSV 或 JSON
+const downloadFile = (content, filename, mime) => {
+  const blob = new Blob([content], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  setTimeout(() => { document.body.removeChild(link); URL.revokeObjectURL(url) }, 100)
+}
+
+const exportRows = () => {
+  const rows = []
+  for (const acc of accounts.value) {
+    const channel = channelOfAccount(acc.email)
+    for (const date of dateRange.value) {
+      const entry = (acc.history || {})[date]
+      if (!entry) continue
+      const chat = entry.chat || {}
+      const cli = entry.cli || {}
+      const chatInput = Number(chat.input) || 0
+      const chatOutput = Number(chat.output) || 0
+      const cliInput = Number(cli.input) || 0
+      const cliOutput = Number(cli.output) || 0
+      const cliCalls = Number(cli.calls) || 0
+      if (!chatInput && !chatOutput && !cliInput && !cliOutput && !cliCalls) continue
+      rows.push({ date, account: acc.email, channel, chatInput, chatOutput, cliInput, cliOutput, cliCalls })
+    }
+  }
+  return rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+}
+
+const exportCsv = () => {
+  const rows = exportRows()
+  const header = ['date', 'account', 'channel', 'chat_input', 'chat_output', 'cli_input', 'cli_output', 'cli_calls']
+  const escape = value => {
+    const text = String(value ?? '')
+    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  }
+  const lines = [header.join(',')]
+  for (const row of rows) {
+    lines.push([row.date, row.account, row.channel, row.chatInput, row.chatOutput, row.cliInput, row.cliOutput, row.cliCalls].map(escape).join(','))
+  }
+  const filename = `qwen2api-stats-${period.value}-${serverToday.value}.csv`
+  downloadFile(`\uFEFF${lines.join('\n')}\n`, filename, 'text/csv;charset=utf-8')
+  showToast(t('stats.export.success'))
+}
+
+const exportJson = () => {
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    period: period.value,
+    today: serverToday.value,
+    range: dateRange.value,
+    totals: aggregateTotals.value,
+    channels: channelRows.value,
+    rows: exportRows()
+  }
+  const filename = `qwen2api-stats-${period.value}-${serverToday.value}.json`
+  downloadFile(JSON.stringify(payload, null, 2), filename, 'application/json;charset=utf-8')
+  showToast(t('stats.export.success'))
+}
+
 // Strictly validate `today` before using it to build dateRange — without this,
 // a malformed '2026-13-99' would slip through new Date(y, m-1, d) (JS would
 // roll the date over) and the UI would render the wrong window.
@@ -159,6 +367,7 @@ const loadStats = async () => {
       serverToday.value = apiToday
     }
     accounts.value = response.data?.accounts || []
+    await loadLedger()
   } catch (error) {
     console.error('Failed to load statsHistory', error)
     loadError.value = t('stats.loadFailed') + (error?.message || '')

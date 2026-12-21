@@ -14,6 +14,10 @@
     "chat": "Chat Playground",
     "statistics": "Usage",
     "logs": "Logs",
+    "diagnostics": "Diagnostics",
+    "requestId": "Request ID",
+    "requestIdPlaceholder": "e.g. req_ab12cd34ef56",
+    "filterByRequestId": "Filter by this request ID",
     "settings": "Settings",
     "role": "Role",
     "admin": "Admin",
@@ -110,7 +114,24 @@
       "token_expiring": "Expiring",
       "cli_unsupported": "No CLI",
       "cli_pending": "Initializing",
-      "cli_disabled": "CLI disabled"
+      "cli_disabled": "CLI disabled",
+      "disabled": "Disabled"
+    },
+    "acct": {
+      "enable": "Enable",
+      "disable": "Disable",
+      "disabled": "Disabled",
+      "resetCooldown": "Reset cooldown",
+      "probe": "Probe",
+      "probing": "Probing…",
+      "probeResult": "Probe result",
+      "probeAvailable": "Available",
+      "probeUnavailable": "Unavailable",
+      "keeper": "Keeper status",
+      "keeperStatus": "Keeper credentials valid for ~{min} min · browser {running}",
+      "keeperRunning": "running",
+      "keeperIdle": "idle",
+      "keeperRefresh": "Force refresh"
     },
     "zai": { "title": "z.ai accounts (GLM)", "add": "Import account", "empty": "No z.ai accounts yet.", "bindAccount": "Bind account" },
     "kimi": { "title": "Kimi accounts", "empty": "No Kimi accounts yet.", "bindAccount": "Bind account" },
@@ -125,7 +146,18 @@
     "refreshSuccess": "Token refreshed for {email}",
     "exportSuccess": "Export complete",
     "exportEmpty": "No accounts to export",
-    "copyFailed": "Copy failed"
+    "copyFailed": "Copy failed",
+    "accountEnabled": "Account enabled",
+    "accountDisabled": "Account disabled",
+    "accountToggleFailed": "Failed to toggle account: ",
+    "accountResetSuccess": "Cooldown cleared",
+    "accountResetFailed": "Failed to reset cooldown: ",
+    "probeOk": "Probe passed, account is available",
+    "probeWarn": "Probe found issues, see details",
+    "probeFailed": "Probe failed: ",
+    "keeperStatusFailed": "Failed to read keeper status: ",
+    "keeperRefreshSuccess": "Keeper credentials refreshed",
+    "keeperRefreshFailed": "Failed to refresh keeper credentials: "
   },
   "settings": {
     "title": "Settings",
@@ -158,13 +190,23 @@
     "themeLight": "Light",
     "themeDark": "Dark",
     "language": "Language",
-    "runtimeTitle": "Runtime"
+    "runtimeTitle": "Runtime",
+    "persistenceOn": "Persisted to data store",
+    "persistenceOff": "Runtime only",
+    "persistenceOffHint": "DATA_SAVE_MODE=none: runtime settings are kept in memory only and reset to env/defaults after restart. Switch to file or redis mode to persist them.",
+    "notPersisted": "applies to this run only; it will reset after restart",
+    "modelAliasesTitle": "Model aliases / fallback",
+    "modelAliasesHint": "Map a virtual model name to an ordered candidate chain. Requests are tried in order and only fall back before any output has been sent. Saves immediately and persists.",
+    "modelAliasesBadge": "JSON"
   },
   "smsg": {
     "autoRefreshSaved": "Auto refresh saved",
     "keyAdded": "API key added",
     "keyDeleted": "API key deleted",
-    "confirmDeleteKey": "Delete this API key?"
+    "confirmDeleteKey": "Delete this API key?",
+    "modelAliasesSaved": "Model aliases saved",
+    "modelAliasesFailed": "Failed to save model aliases: ",
+    "modelAliasesInvalid": "Invalid JSON: expected an object like {\"gpt-4o\": [\"glm-5.2\"]}"
   },
   "stats": {
     "title": "Usage",
@@ -172,11 +214,60 @@
     "loading": "Loading…",
     "loadFailed": "Failed to load statistics: ",
     "filter": { "currentMonth": "This month", "prevMonth": "Last month", "last90": "Last 90 days" },
+    "byChannel": {
+      "title": "By channel",
+      "hint": "Token usage share per channel for the selected period (qwen / kimi / minimax / zai / miora)",
+      "channel": "Channel",
+      "totalTokens": "Total tokens",
+      "share": "Share"
+    },
+    "export": {
+      "csv": "Export CSV",
+      "json": "Export JSON",
+      "success": "Usage data exported"
+    },
+    "ledger": {
+      "title": "Usage ledger",
+      "hint": "Requests and tokens by API key / model / channel (recorded from this version)",
+      "dimension": "Dimension",
+      "calls": "Calls",
+      "byChannel": "By channel",
+      "byModel": "By model",
+      "byKey": "By key",
+      "empty": "No ledger data for this period yet"
+    },
     "daily": { "title": "Daily breakdown", "noData": "No data for this period" }
+  },
+  "diagnostics": {
+    "title": "Diagnostics",
+    "subtitle": "One-click check of environment, browser, account pools and logs",
+    "loading": "Checking…",
+    "rerun": "Run again",
+    "ok": "OK",
+    "warn": "Warnings",
+    "error": "Errors",
+    "checks": "Checks",
+    "generatedAt": "Generated at {time}",
+    "statusOk": "OK",
+    "statusWarn": "Warning",
+    "statusError": "Error",
+    "loadFailed": "Diagnostics failed: ",
+    "running": "Running…",
+    "actionOk": "Action completed",
+    "actionFailed": "Action failed: "
   },
   "chat": {
     "title": "Chat Playground",
     "subtitle": "OpenAI-compatible API · model and multimodal testing",
+    "showParams": "Request params",
+    "hideParams": "Hide params",
+    "systemPrompt": "System Prompt",
+    "systemPromptPlaceholder": "Optional system prompt, sent as a system message",
+    "temperature": "Temperature",
+    "maxTokens": "Max Tokens",
+    "exportMarkdown": "Export Markdown",
+    "exportJson": "Export JSON",
+    "exportTitle": "Conversation",
     "send": "Send",
     "serviceOnline": "Service online",
     "serviceError": "Service error",

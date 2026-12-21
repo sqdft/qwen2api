@@ -92,6 +92,29 @@ router.post('/minimax/toggleAccount', async (req, res) => {
     res.status(result.ok ? 200 : 404).json(result)
 })
 
+router.post('/minimax/resetAccount', async (req, res) => {
+    await pool.ready()
+    const result = pool.clearCooldown(req.body?.id)
+    res.status(result.ok ? 200 : 404).json(result)
+})
+
+router.post('/minimax/probeAccount', async (req, res) => {
+    await pool.ready()
+    const account = pool.getAllAccounts().find(item => item.id === req.body?.id)
+    if (!account) return res.status(404).json({ ok: false, error: 'MiniMax 账号不存在' })
+    const enabled = account.enabled !== false
+    const now = Date.now()
+    const cooldownEndsAt = pool.cooldowns?.get?.(account.id) || null
+    const inCooldown = Boolean(cooldownEndsAt && cooldownEndsAt > now)
+    const checks = [
+        { name: 'enabled', ok: enabled, detail: enabled ? '账号已启用' : '账号已被手动停用' },
+        { name: 'token', ok: Boolean(account.token), detail: account.token ? 'token 存在' : '缺少 token' },
+        { name: 'identity', ok: Boolean(account.agentId || account.userId), detail: account.agentId ? 'agentId 已就绪' : '尚未准备（可点击准备）' }
+    ]
+    if (inCooldown) checks.push({ name: 'cooldown', ok: false, detail: `处于冷却期，剩余 ${Math.ceil((cooldownEndsAt - now) / 1000)} 秒` })
+    res.json({ ok: true, id: account.id, email: account.email || null, enabled, available: checks.every(c => c.ok), checks })
+})
+
 router.post('/minimax/startBinding', (req, res) => { const result = startMinimaxBinding(); res.status(result.ok ? 200 : 400).json(result) })
 router.post('/minimax/confirmBinding', async (req, res) => {
     try {

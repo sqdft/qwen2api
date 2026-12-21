@@ -18,6 +18,17 @@ const { decodeZaiJwt } = require('./protocol.js')
  */
 
 const ZAI_DATA_FILE = path.join(__dirname, '../../../data/zai-accounts.json')
+const HISTORY_RETENTION_DAYS = 90
+// 与 qwen / kimi / minimax 的日期 key 同格式（服务器本地时区），保证统计页区间对齐
+const dailyKey = (offsetDays = 0) => {
+    const d = new Date(); d.setDate(d.getDate() + offsetDays)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const pruneStatsHistory = history => {
+    const cutoff = dailyKey(-HISTORY_RETENTION_DAYS)
+    for (const key of Object.keys(history)) { if (key < cutoff) delete history[key] }
+    return history
+}
 
 class ZaiAccountPool {
     constructor() {
@@ -107,7 +118,9 @@ class ZaiAccountPool {
             cookie: metadata.cookie || '',
             browser_profile_dir: metadata.browserProfileDir || '',
             source,
+            enabled: true,
             stats: { chat: { input: 0, output: 0 } },
+            statsHistory: {},
             createdAt: Date.now()
         }
     }
@@ -137,7 +150,9 @@ class ZaiAccountPool {
                     expires: acc.expires,
                     cookie: acc.cookie || '',
                     browser_profile_dir: acc.browser_profile_dir || '',
+                    enabled: acc.enabled !== false,
                     stats: acc.stats,
+                    statsHistory: acc.statsHistory || {},
                     createdAt: acc.createdAt
                 }))
             }
@@ -218,6 +233,25 @@ class ZaiAccountPool {
         return { ok: true }
     }
 
+    /** 启用 / 停用账号（停用后不参与轮询，凭据与统计保留） */
+    setEnabled(email, enabled) {
+        const account = this.accounts.find(acc => acc.email === email)
+        if (!account) return { ok: false, error: '账号不存在' }
+        account.enabled = enabled !== false
+        this.rotator.setAccounts(this.accounts)
+        this._persist()
+        return { ok: true, enabled: account.enabled }
+    }
+
+    /** 清除账号冷却 / 风控标记（诊断与手动恢复用） */
+    resetFailures(email) {
+        const account = this.accounts.find(acc => acc.email === email)
+        if (!account) return { ok: false, error: '账号不存在' }
+        this.rotator.resetFailures(email)
+        this.rotator.setAccounts(this.accounts)
+        return { ok: true }
+    }
+
     recordSuccess(email) { this.rotator.recordSuccess(email) }
     recordFailure(email, code, type) { this.rotator.recordFailure(email, code, type) }
     recordError(email, code, type) { this.rotator.recordError(email, code, type) }
@@ -226,12 +260,35 @@ class ZaiAccountPool {
     accumulateStats(email, delta) {
         const account = this.accounts.find(acc => acc.email === email)
         if (!account || !delta) return
+        const input = Number(delta.input) || 0
+        const output = Number(delta.output) || 0
         account.stats = account.stats || { chat: { input: 0, output: 0 } }
         account.stats.chat = account.stats.chat || { input: 0, output: 0 }
-        account.stats.chat.input += Number(delta.input) || 0
-        account.stats.chat.output += Number(delta.output) || 0
+        account.stats.chat.input += input
+        account.stats.chat.output += output
+        // 每日历史：写入当天桶并滚动清理（统计页 /api/statsHistory 数据源）
+        account.statsHistory = account.statsHistory || {}
+        const key = dailyKey()
+        const bucket = account.statsHistory[key] = account.statsHistory[key] || { chat: { input: 0, output: 0 } }
+        bucket.chat = bucket.chat || { input: 0, output: 0 }
+        bucket.chat.input += input
+        bucket.chat.output += output
+        pruneStatsHistory(account.statsHistory)
         if (this._persistTimer) clearTimeout(this._persistTimer)
         this._persistTimer = setTimeout(() => this._persist(), 5000)
+    }
+
+    /** 统计页伪账号视图：zai:<名称>，history 深拷贝 */
+    getDailyHistoryAccounts() {
+        return this.accounts.map(account => {
+            const history = {}
+            const src = account.statsHistory || {}
+            for (const key of Object.keys(src)) {
+                const chat = src[key]?.chat || {}
+                history[key] = { chat: { input: Number(chat.input) || 0, output: Number(chat.output) || 0 } }
+            }
+            return { email: `zai:${account.display_name || account.email}`, history }
+        })
     }
 
     getHealthStats() {
@@ -246,6 +303,7 @@ class ZaiAccountPool {
                 return {
                     email: acc.email,
                     displayName: acc.display_name,
+                    enabled: acc.enabled !== false,
                     expires: acc.expires,
                     stats: acc.stats || { chat: { input: 0, output: 0 } },
                     status: {

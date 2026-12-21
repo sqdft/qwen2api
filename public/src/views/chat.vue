@@ -208,7 +208,9 @@
                 <span>{{ t('chat.model') }}</span>
                 <select v-model="state.model" :disabled="state.models.length === 0 || state.isSending">
                   <option v-if="state.models.length === 0" value="">{{ t('chat.loadingModels') }}</option>
-                  <option v-for="opt in state.models" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                  <optgroup v-for="group in groupedModels" :key="group.channel" :label="group.label">
+                    <option v-for="opt in group.items" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                  </optgroup>
                 </select>
               </div>
             </div>
@@ -222,6 +224,29 @@
           </div>
           <div v-if="isVideoGenerationPrompt" class="video-generation-hint" :class="{ ready: selectedModelSupportsVideoGeneration }">
             <span><strong>{{ selectedModelSupportsVideoGeneration ? t('chat.videoModeReadyTitle') : t('chat.videoModeHintTitle') }}</strong>{{ selectedModelSupportsVideoGeneration ? t('chat.videoModeReadyText') : t('chat.videoModeUnavailableText') }}</span>
+          </div>
+          <div class="params-row">
+            <button type="button" class="params-toggle" @click="showParams = !showParams">
+              {{ showParams ? t('chat.hideParams') : t('chat.showParams') }}
+            </button>
+            <button type="button" class="params-toggle" :disabled="!state.messages.length" @click="exportConversationMarkdown">{{ t('chat.exportMarkdown') }}</button>
+            <button type="button" class="params-toggle" :disabled="!state.messages.length" @click="exportConversationJson">{{ t('chat.exportJson') }}</button>
+          </div>
+          <div v-if="showParams" class="params-panel">
+            <label class="param-field">
+              <span>{{ t('chat.systemPrompt') }}</span>
+              <textarea v-model="state.systemPrompt" rows="2" :placeholder="t('chat.systemPromptPlaceholder')"></textarea>
+            </label>
+            <div class="param-grid">
+              <label class="param-field">
+                <span>{{ t('chat.temperature') }}</span>
+                <input v-model.number="state.temperature" type="number" min="0" max="2" step="0.1" placeholder="default" />
+              </label>
+              <label class="param-field">
+                <span>{{ t('chat.maxTokens') }}</span>
+                <input v-model.number="state.maxTokens" type="number" min="1" step="1" placeholder="default" />
+              </label>
+            </div>
           </div>
         </div>
         <p class="footer-hint">{{ t('chat.footerHint') }}</p>
@@ -261,8 +286,10 @@ const LEGACY_MESSAGES_KEY = 'qwenChatMessages'
 
 const state = reactive({
   models: [], messages: [], attachments: [], history: [], prompt: '', model: '', conversationId: '',
-  isSending: false, isDragging: false, historyOpen: false, historySearch: '', error: '', loadError: false, testMode: ''
+  isSending: false, isDragging: false, historyOpen: false, historySearch: '', error: '', loadError: false, testMode: '',
+  systemPrompt: '', temperature: null, maxTokens: null
 })
+const showParams = ref(false)
 
 // 每张卡片一组预置问题：首条为原有主测问题，其余为实用补充；点击循环填入
 const suggestionCursor = reactive({})
@@ -302,13 +329,14 @@ const videoPrompts = computed(() => [
 const hasVideo = computed(() => state.attachments.some(item => item.kind === 'video'))
 const attachmentPrompts = computed(() => hasVideo.value ? videoPrompts.value : imagePrompts.value)
 const selectedModel = computed(() => state.models.find(item => item.value === state.model))
-const PROVIDER_LABELS = { qwen: 'Qwen', kimi: 'Kimi', minimax: 'MiniMax', zai: 'z.ai', miora: 'Miora' }
+const PROVIDER_LABELS = { qwen: 'Qwen', kimi: 'Kimi', minimax: 'MiniMax', zai: 'z.ai', miora: 'Miora', alias: 'Alias' }
 // Map a model id to its upstream channel. Keep in sync with the dispatch rules in src/routes/chat.js.
 // The upstream-declared owner wins when the model list provides one: z.ai ships bare ids such as
 // "x-preview-l" that carry no usable prefix, so prefix matching alone would mislabel them as Qwen.
 const providerOfModel = model => {
   const listed = state.models.find(item => item.value === model)
   if (listed?.ownedBy && PROVIDER_LABELS[listed.ownedBy]) return listed.ownedBy
+  if (listed?.ownedBy === 'alias') return 'alias'
   const normalized = String(model || '').trim().toLowerCase()
   if (/^miora[:\-]/.test(normalized)) return 'miora'
   if (/^kimi[:\-]/.test(normalized)) return 'kimi'
@@ -317,6 +345,19 @@ const providerOfModel = model => {
   return 'qwen'
 }
 const providerLabel = model => PROVIDER_LABELS[providerOfModel(model)] || PROVIDER_LABELS.qwen
+// 模型下拉按通道分组（顺序固定，便于快速定位）
+const groupedModels = computed(() => {
+  const order = ['qwen', 'kimi', 'minimax', 'zai', 'miora']
+  const map = new Map(order.map(channel => [channel, { channel, label: PROVIDER_LABELS[channel], items: [] }]))
+  for (const item of state.models) {
+    const channel = providerOfModel(item.value)
+    if (!map.has(channel)) map.set(channel, { channel, label: channel, items: [] })
+    map.get(channel).items.push(item)
+  }
+  const groups = order.map(channel => map.get(channel)).filter(group => group.items.length > 0)
+  if (map.get('alias')?.items.length) groups.push(map.get('alias'))
+  return groups
+})
 const providerInitial = model => providerLabel(model).charAt(0)
 const selectedModelSupportsVideoGeneration = computed(() => selectedModel.value?.chatTypes?.includes('t2v') === true)
 const isVideoGenerationPrompt = computed(() => /(?:\u751f\u6210|\u5236\u4f5c|\u521b\u5efa|\u505a).{0,16}(?:\u89c6\u9891|video)|(?:\u89c6\u9891|video).{0,16}(?:\u751f\u6210|\u5236\u4f5c|\u521b\u5efa)/i.test(state.prompt))
@@ -470,6 +511,50 @@ const removeAttachment = (id) => {
 const openAttachmentPreview = attachment => {
   if (attachment.previewUrl) window.open(attachment.previewUrl, '_blank', 'noopener,noreferrer')
 }
+// 对话导出：Markdown / JSON（含角色、模型、推理、工具调用）
+const downloadTextFile = (content, filename, mime) => {
+  const blob = new Blob([content], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  setTimeout(() => { document.body.removeChild(link); URL.revokeObjectURL(url) }, 100)
+}
+
+const conversationFilename = (ext) => {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+  return `qwen2api-chat-${stamp}.${ext}`
+}
+
+const exportConversationMarkdown = () => {
+  const lines = [`# ${t('chat.exportTitle')}`, '']
+  for (const message of state.messages) {
+    const role = message.role === 'user' ? t('chat.you') : (message.role === 'tool' ? `TOOL(${message.name || ''})` : providerLabel(message.model))
+    lines.push(`## ${role}`)
+    if (message.reasoning) lines.push(`> ${t('chat.reasoning')}:\n>\n> ${String(message.reasoning).replace(/\n/g, '\n> ')}`)
+    if (message.content) lines.push(message.content)
+    if (message.toolCalls?.length) {
+      for (const call of message.toolCalls) {
+        lines.push(`- tool_call \`${call.function?.name || ''}\`: \`${call.function?.arguments || ''}\``)
+      }
+    }
+    lines.push('')
+  }
+  downloadTextFile(lines.join('\n'), conversationFilename('md'), 'text/markdown;charset=utf-8')
+}
+
+const exportConversationJson = () => {
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    conversationId: state.conversationId,
+    model: state.model,
+    messages: serializeMessages(state.messages)
+  }
+  downloadTextFile(JSON.stringify(payload, null, 2), conversationFilename('json'), 'application/json;charset=utf-8')
+}
+
 const formatHistoryTime = timestamp => {
   if (!timestamp) return ''
   try { return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(timestamp)) } catch (error) { return '' }
@@ -528,10 +613,10 @@ const toolDefinition = {
   type: 'function',
   function: {
     name: 'get_current_time',
-    description: '?? IANA ?????????????????????????????????',
+    description: '获取指定 IANA 时区的当前日期与时间',
     parameters: {
       type: 'object',
-      properties: { timezone: { type: 'string', description: 'IANA ??????? Asia/Shanghai' } },
+      properties: { timezone: { type: 'string', description: 'IANA 时区名，例如 Asia/Shanghai' } },
       required: ['timezone'], additionalProperties: false
     }
   }
@@ -572,7 +657,7 @@ const buildRequestMessages = messages => messages.map(message => {
 const executeCurrentTimeTool = (rawArguments) => {
   let args = {}
   try { args = typeof rawArguments === 'string' ? JSON.parse(rawArguments || '{}') : (rawArguments || {}) } catch (error) {
-    return { ok: false, error: '????????? JSON?', received: rawArguments || '' }
+    return { ok: false, error: '工具参数不是合法 JSON', received: rawArguments || '' }
   }
   const timezone = typeof args.timezone === 'string' && args.timezone.trim() ? args.timezone.trim() : 'Asia/Shanghai'
   try {
@@ -580,13 +665,13 @@ const executeCurrentTimeTool = (rawArguments) => {
     const formatted = new Intl.DateTimeFormat('zh-CN', { timeZone: timezone, dateStyle: 'full', timeStyle: 'long' }).format(date)
     return { ok: true, timezone, datetime: formatted, iso: date.toISOString() }
   } catch (error) {
-    return { ok: false, timezone, error: '??? IANA ?????????? Asia/Shanghai?' }
+    return { ok: false, timezone, error: '无法识别的 IANA 时区，请使用类似 Asia/Shanghai 的格式' }
   }
 }
 const executeToolCalls = (assistantMessage) => (assistantMessage.toolCalls || []).map(toolCall => {
   const result = toolCall.function?.name === 'get_current_time'
     ? executeCurrentTimeTool(toolCall.function.arguments)
-    : { ok: false, error: `?????????${toolCall.function?.name || 'unknown'}` }
+    : { ok: false, error: `当前测试台不支持该工具：${toolCall.function?.name || 'unknown'}` }
   toolCall.result = JSON.stringify(result)
   return { toolCallId: toolCall.id, name: toolCall.function?.name || 'unknown', content: toolCall.result }
 })
@@ -646,6 +731,11 @@ const buildMediaContent = async (attachments, prompt) => {
 
 const requestCompletion = async ({ messages, assistantMessage, includeTools = false, toolChoice, chatType }) => {
   const requestBody = { model: state.model, messages, stream: true }
+  if (state.systemPrompt.trim()) {
+    requestBody.messages = [{ role: 'system', content: state.systemPrompt.trim() }, ...messages]
+  }
+  if (Number.isFinite(state.temperature) && state.temperature !== null) requestBody.temperature = state.temperature
+  if (Number.isFinite(state.maxTokens) && state.maxTokens !== null) requestBody.max_tokens = state.maxTokens
   if (chatType) requestBody.chat_type = chatType
   if (includeTools) {
     requestBody.tools = [toolDefinition]
@@ -1452,6 +1542,15 @@ onBeforeUnmount(() => {
 .test-mode-banner strong { padding: 0.16rem 0.35rem; border-radius: 0.3rem; color: white; background: #0284c7; font-size: 0.75rem; letter-spacing: 0.05em; }
 .test-mode-banner button { border: 0; color: #0369a1; background: transparent; cursor: pointer; font-size: 0.7rem; font-weight: 700; }
 .composer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 0.55rem; border-top: 1px solid #eef2f7; }
+.params-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; padding: 0.45rem 0 0.1rem; }
+.params-toggle { padding: 0.28rem 0.6rem; border: 1px solid #e2e8f0; border-radius: 999px; color: #475569; background: #f8fafc; font-size: 0.72rem; font-weight: 700; cursor: pointer; }
+.params-toggle:hover:not(:disabled) { border-color: #c7d2fe; color: #4338ca; background: #eef2ff; }
+.params-toggle:disabled { cursor: not-allowed; opacity: 0.45; }
+.params-panel { margin-top: 0.45rem; padding: 0.65rem; border: 1px solid #e2e8f0; border-radius: 0.8rem; background: #f8fafc; display: flex; flex-direction: column; gap: 0.55rem; }
+.param-field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.72rem; font-weight: 700; color: #64748b; }
+.param-field textarea, .param-field input { width: 100%; padding: 0.4rem 0.55rem; border: 1px solid #e2e8f0; border-radius: 0.55rem; background: white; color: #1e293b; font-size: 0.78rem; outline: none; }
+.param-field textarea { resize: vertical; }
+.param-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.55rem; }
 .model-picker { display: flex; align-items: center; gap: 0.5rem; min-width: 0; color: #64748b; font-size: 0.75rem; font-weight: 700; }
 .model-picker select { max-width: min(310px, 44vw); border: 1px solid #e2e8f0; border-radius: 0.7rem; outline: none; padding: 0.45rem 0.7rem; color: #334155; background: #f8fafc; font-size: 0.75rem; }
 

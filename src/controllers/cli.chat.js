@@ -2,6 +2,8 @@ const axios = require('axios')
 const { logger } = require('../utils/logger')
 const accountManager = require('../utils/account')
 const { getProxyAgent, getCliBaseUrl, applyProxyToAxiosConfig } = require('../utils/proxy-helper')
+const usageLedger = require('../utils/usage-ledger')
+const { getRequestModel } = require('../utils/request-context')
 
 /**
  * 静默累计 CLI daily stats——异常不影响响应
@@ -10,12 +12,11 @@ const { getProxyAgent, getCliBaseUrl, applyProxyToAxiosConfig } = require('../ut
  */
 const attributeCliUsage = (email, usage) => {
     if (!email) return
+    const input = Number(usage?.prompt_tokens) || 0
+    const output = Number(usage?.completion_tokens) || 0
     try {
-        accountManager.accumulateStats(email, 'cli', {
-            calls: 1,
-            input: Number(usage?.prompt_tokens) || 0,
-            output: Number(usage?.completion_tokens) || 0
-        })
+        accountManager.accumulateStats(email, 'cli', { calls: 1, input, output })
+        usageLedger.record({ model: getRequestModel(), channel: 'qwen-cli', input, output, calls: 1 })
     } catch (e) {
         // 静默
     }

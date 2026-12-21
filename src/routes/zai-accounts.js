@@ -29,6 +29,7 @@ const maskAccount = (account) => ({
     email: account.email,
     displayName: account.display_name,
     token: account.token ? TOKEN_MASK : '',
+    enabled: account.enabled !== false,
     expires: account.expires,
     source: account.source || 'manual',
     stats: account.stats || { chat: { input: 0, output: 0 } },
@@ -67,6 +68,24 @@ router.post('/setAccount', adminKeyVerify, async (req, res) => {
     res.json({ message: 'z.ai 账号导入成功', email: result.account.email })
 })
 
+/** 启用 / 停用账号 */
+router.post('/toggleAccount', adminKeyVerify, async (req, res) => {
+    await pool.ready()
+    const { email, enabled } = req.body || {}
+    if (!email) return res.status(400).json({ error: 'email 不能为空' })
+    const result = pool.setEnabled(email, enabled)
+    res.status(result.ok ? 200 : 404).json(result)
+})
+
+/** 清除账号冷却 / 风控标记 */
+router.post('/resetAccount', adminKeyVerify, async (req, res) => {
+    await pool.ready()
+    const { email } = req.body || {}
+    if (!email) return res.status(400).json({ error: 'email 不能为空' })
+    const result = pool.resetFailures(email)
+    res.status(result.ok ? 200 : 404).json(result)
+})
+
 /** 更新账号 token（过期后重新粘贴） */
 router.post('/updateAccountToken', adminKeyVerify, async (req, res) => {
     await pool.ready()
@@ -79,6 +98,29 @@ router.post('/updateAccountToken', adminKeyVerify, async (req, res) => {
         return res.status(result.error === '账号不存在' ? 404 : 400).json({ error: result.error })
     }
     res.json({ message: 'token 更新成功', email })
+})
+
+/** 轻量探测：校验 JWT 是否存在且未过期，不发上游请求 */
+router.post('/probeAccount', adminKeyVerify, async (req, res) => {
+    await pool.ready()
+    const { email } = req.body || {}
+    if (!email) return res.status(400).json({ ok: false, error: 'email 不能为空' })
+    const account = pool.getAllAccounts().find(acc => acc.email === email)
+    if (!account) return res.status(404).json({ ok: false, error: '账号不存在' })
+    const now = Date.now()
+    const expired = Boolean(account.expires) && Number(account.expires) * 1000 <= now
+    const enabled = account.enabled !== false
+    res.json({
+        ok: true,
+        email,
+        enabled,
+        tokenExpired: expired,
+        available: enabled && !expired,
+        checks: [
+            { name: 'enabled', ok: enabled, detail: enabled ? '账号已启用' : '账号已被手动停用' },
+            { name: 'token', ok: !expired, detail: expired ? 'JWT 已过期，请更新 token' : 'JWT 未过期' }
+        ]
+    })
 })
 
 /** 删除账号 */

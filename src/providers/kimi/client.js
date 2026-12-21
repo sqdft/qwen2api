@@ -5,6 +5,8 @@ const pool = require('./pool.js')
 const { logger } = require('../../utils/logger')
 const { buildToolSystemPrompt, foldToolMessages, createToolCallStreamParser } = require('../../utils/tool-prompt.js')
 const { combineSignals } = require('../../utils/abort.js')
+const usageLedger = require('../../utils/usage-ledger.js')
+const { getRequestModel } = require('../../utils/request-context.js')
 
 const BASE_URL = String(process.env.KIMI_API_BASE || 'https://www.kimi.com').replace(/\/$/, '')
 const CHAT_PATH = '/apiv2/kimi.gateway.chat.v1.ChatService/Chat'
@@ -208,7 +210,11 @@ async function complete(rawBody, handlers = {}) {
             if (tail.textDelta) { content += tail.textDelta; handlers.onDelta?.({ type: 'content', text: tail.textDelta }) }
             for (const call of tail.completedCalls) { collectedToolCalls.push(call); handlers.onToolCalls?.([call]) }
         }
-        pool.release(account, { success: true, usage: { input: Math.ceil(promptText.length / 4), output: Math.ceil((rawOutputLength + reasoning.length) / 4) } })
+        const usage = { input: Math.ceil(promptText.length / 4), output: Math.ceil((rawOutputLength + reasoning.length) / 4) }
+        pool.release(account, { success: true, usage })
+        try {
+            usageLedger.record({ model: getRequestModel() || modelSpec?.key || rawBody.model, channel: 'kimi', input: usage.input, output: usage.output, calls: 1 })
+        } catch (_) {}
     } catch (error) {
         // 会员墙：上游明确要求升级订阅（paywall.needUpgrade / REASON_SERVER_OVERLOADED_FOR_FREE_USER）。
         // 这是模型权限问题而非账号健康问题，因此只标记「账号 × 模型」不可用、绝不冷却账号——

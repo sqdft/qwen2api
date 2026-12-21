@@ -9,10 +9,11 @@ const routes = [
   { name: 'statistics', path: '/statistics', component: () => import('../views/statistics.vue') },
   { name: 'chat', path: '/chat', component: () => import('../views/chat.vue') },
   { name: 'logs', path: '/logs', component: () => import('../views/logs.vue') },
+  { name: 'diagnostics', path: '/diagnostics', component: () => import('../views/diagnostics.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/' }
 ]
 
-const ADMIN_ONLY = ['/', '/settings', '/statistics', '/logs']
+const ADMIN_ONLY = ['/', '/settings', '/statistics', '/logs', '/diagnostics']
 const VERIFY_TTL_MS = 60_000
 
 const router = createRouter({

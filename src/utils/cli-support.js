@@ -15,7 +15,10 @@ function getAccountCliState(account, rotatorRecord = {}, now = Date.now()) {
   // 凭据本身已失效（JWT 过期）——最高优先级：账号在重新认证前完全不可用，
   // 该状态必须盖过 CLI/风控/冷却等次级状态，让面板一眼看出"这个账号要重新绑定"
   const tokenExpired = Boolean(account.expires) && (Number(account.expires) * 1000) <= now
-  if (tokenExpired) {
+  if (account.enabled === false) {
+    // 用户手动停用：优先于一切运行态状态，面板显示"已停用"
+    kind = 'disabled'
+  } else if (tokenExpired) {
     kind = 'token_invalid'
   } else if (cliUnavailableReason === 'unsupported') {
     kind = 'cli_unsupported'
@@ -35,6 +38,7 @@ function getAccountCliState(account, rotatorRecord = {}, now = Date.now()) {
   }
 
   return {
+    enabled: account.enabled !== false,
     stats: account.stats || { chat: { input: 0, output: 0 }, cli: { calls: 0, input: 0, output: 0 } },
     cliRequestNumber: account.cli_info?.request_number || 0,
     cliQuotaLimit: kind === 'cli_unsupported' ? 0 : DEFAULT_CLI_QUOTA_LIMIT,

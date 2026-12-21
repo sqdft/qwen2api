@@ -43,6 +43,30 @@ router.post('/kimi/toggleAccount', async (req, res) => {
     res.status(result.ok ? 200 : 404).json(result)
 })
 
+router.post('/kimi/resetAccount', async (req, res) => {
+    await pool.ready()
+    const result = pool.clearCooldown(req.body?.id || req.body?.email)
+    res.status(result.ok ? 200 : 404).json(result)
+})
+
+router.post('/kimi/probeAccount', async (req, res) => {
+    await pool.ready()
+    const id = req.body?.id || req.body?.email
+    const account = pool.getAllAccounts().find(item => item.id === id || item.email === id)
+    if (!account) return res.status(404).json({ ok: false, error: 'Kimi 账号不存在' })
+    const enabled = account.enabled !== false
+    const now = Date.now()
+    const cooldownEndsAt = pool.cooldowns?.get?.(account.id) || null
+    const inCooldown = Boolean(cooldownEndsAt && cooldownEndsAt > now)
+    const hasToken = Boolean(account.refreshToken || account.accessToken)
+    const checks = [
+        { name: 'enabled', ok: enabled, detail: enabled ? '账号已启用' : '账号已被手动停用' },
+        { name: 'token', ok: hasToken, detail: hasToken ? 'refresh token 存在' : '缺少 refresh token' }
+    ]
+    if (inCooldown) checks.push({ name: 'cooldown', ok: false, detail: `处于冷却期，剩余 ${Math.ceil((cooldownEndsAt - now) / 1000)} 秒` })
+    res.json({ ok: true, id: account.id, email: account.email || null, enabled, available: checks.every(c => c.ok), checks })
+})
+
 router.post('/kimi/startBinding', (req, res) => { const result = startKimiBinding(); res.status(result.ok ? 200 : 400).json(result) })
 router.post('/kimi/confirmBinding', async (req, res) => {
     await pool.ready()

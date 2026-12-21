@@ -42,7 +42,7 @@
         </div>
       </div>
 
-      <div class="grid gap-3 px-4 py-4 md:grid-cols-2 xl:grid-cols-[160px_190px_minmax(260px,1fr)_140px_150px] md:px-5">
+      <div class="grid gap-3 px-4 py-4 md:grid-cols-2 xl:grid-cols-[150px_170px_minmax(220px,1fr)_180px_120px_150px] md:px-5">
         <div>
           <label class="field-label">{{ t('logs.level') }}</label>
           <select v-model="filters.level" class="field" @change="onFilterChange">
@@ -63,6 +63,10 @@
             <input v-model.trim="filters.search" class="field pr-20" :placeholder="t('logs.search')" @keyup.enter="loadLogs()" />
             <button type="button" class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-700 transition-colors hover:bg-sky-100" @click="loadLogs()">{{ t('logs.searchButton') }}</button>
           </div>
+        </div>
+        <div>
+          <label class="field-label">{{ t('logs.requestId') }}</label>
+          <input v-model.trim="filters.requestId" class="field font-mono text-xs" :placeholder="t('logs.requestIdPlaceholder')" @keyup.enter="loadLogs()" />
         </div>
         <div>
           <label class="field-label">{{ t('logs.displayCount') }}</label>
@@ -111,6 +115,7 @@
               <time class="font-mono text-[11px] leading-6 text-slate-400">{{ entry.timestamp }}</time>
               <span class="badge w-[4.25rem] justify-center" :class="levelClass(entry.level)">{{ entry.level }}</span>
               <span v-if="entry.module" class="badge badge-muted min-w-0 max-w-[6rem] justify-center truncate" :title="entry.module">{{ entry.module }}</span>
+              <button v-if="entry.requestId" type="button" class="badge badge-info shrink-0 font-mono" :title="t('logs.filterByRequestId')" @click="filterByRequestId(entry.requestId)">{{ entry.requestId }}</button>
             </div>
             <div class="min-w-0 flex-1">
               <p class="break-words text-sm leading-6 text-slate-700"><span v-if="entry.emoji" class="mr-1.5">{{ entry.emoji }}</span>{{ entry.message }}</p>
@@ -144,7 +149,7 @@ const notice = ref('')
 const updatedAt = ref('')
 const autoRefresh = ref(true)
 const exceptionOnly = ref(false)
-const filters = reactive({ level: '', module: '', search: '', limit: 300 })
+const filters = reactive({ level: '', module: '', search: '', requestId: '', limit: 300 })
 let refreshTimer = null
 let searchTimer = null
 
@@ -154,12 +159,13 @@ const queryString = () => {
   if (filters.level) params.set('level', filters.level)
   if (filters.module) params.set('module', filters.module)
   if (filters.search) params.set('search', filters.search)
+  if (filters.requestId) params.set('requestId', filters.requestId)
   params.set('limit', String(filters.limit))
   return params.toString()
 }
 
 const displayEntries = computed(() => exceptionOnly.value ? entries.value.filter(entry => entry.level === 'WARN' || entry.level === 'ERROR') : entries.value)
-const hasFilters = computed(() => Boolean(filters.level || filters.module || filters.search || exceptionOnly.value))
+const hasFilters = computed(() => Boolean(filters.level || filters.module || filters.search || filters.requestId || exceptionOnly.value))
 const percentOfTotal = value => total.value > 0 ? Math.round((Number(value) || 0) / total.value * 100) : 0
 const summaryCards = computed(() => [
   { key: 'total', label: t('logs.total'), value: total.value, percent: total.value ? 100 : 0, dot: 'bg-sky-500', bar: 'bg-sky-500', tone: 'text-sky-700', glow: 'rgba(14,165,233,.16)' },
@@ -205,11 +211,17 @@ const applySummaryFilter = key => {
   loadLogs()
 }
 const onFilterChange = () => { exceptionOnly.value = false; loadLogs() }
+const filterByRequestId = (requestId) => {
+  filters.requestId = requestId || ''
+  exceptionOnly.value = false
+  loadLogs()
+}
 const toggleExceptions = () => { exceptionOnly.value = !exceptionOnly.value; filters.level = ''; if (!entries.value.length) loadLogs() }
 const resetFilters = () => {
   filters.level = ''
   filters.module = ''
   filters.search = ''
+  filters.requestId = ''
   exceptionOnly.value = false
   loadLogs()
 }

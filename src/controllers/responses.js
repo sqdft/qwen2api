@@ -316,6 +316,7 @@ class ResponsesResponseAdapter {
     this.toolCalls = new Map()
   }
 
+  get headersSent() { return this.streamStarted }
   set() { return this }
   setHeader(name, value) { if (!this.streamStarted) this.res.setHeader(name, value); return this }
   status(code) { this.statusCode = code; return this }

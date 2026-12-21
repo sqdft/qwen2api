@@ -41,7 +41,8 @@ const config = {
     autoRefreshInterval: 6 * 60 * 60,
     cacheMode: process.env.CACHE_MODE || "default",
     logLevel: process.env.LOG_LEVEL || "INFO",
-    enableFileLog: process.env.ENABLE_FILE_LOG === 'true',
+    // 默认开启文件日志；显式 ENABLE_FILE_LOG=false 才关闭
+    enableFileLog: process.env.ENABLE_FILE_LOG !== 'false',
     logDir: process.env.LOG_DIR || "./logs",
     maxLogFileSize: parseInt(process.env.MAX_LOG_FILE_SIZE) || 10,
     maxLogFiles: parseInt(process.env.MAX_LOG_FILES) || 5,
@@ -62,6 +63,9 @@ const config = {
     // MiniMax 深度思考三态开关：auto=按模型名 -thinking 后缀 / on=全部强制开 / off=全部强制关
     // 运行时可被 web UI 覆盖并持久化（settings.setMinimaxThinking），请求体 minimax_thinking 优先级最高
     minimaxThinking: 'auto',
+    // 模型别名 + 自动降级链：{ "gpt-4o": ["glm-5.2", "kimi-k2.5"] }
+    // Web UI 可覆盖并持久化；请求命中别名时按顺序尝试，失败且尚未开始流式输出才切下一个
+    modelAliases: {},
     // z.ai oracle 浏览器通道：请求间最小间隔（防连续请求触发阿里云验证码，0 关闭）
     zaiOracleCooldownMs: (() => {
         const v = parseInt(process.env.ZAI_ORACLE_COOLDOWN_MS, 10)

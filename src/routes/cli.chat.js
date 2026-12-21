@@ -4,10 +4,12 @@ const { apiKeyVerify } = require('../middlewares/authorization.js')
 const { handleCliChatCompletion } = require('../controllers/cli.chat.js')
 const accountManager = require('../utils/account.js')
 const { DEFAULT_CLI_QUOTA_LIMIT } = require('../utils/cli-support.js')
+const { setRequestModel } = require('../utils/request-context.js')
 
 router.post('/cli/v1/chat/completions',
     apiKeyVerify,
     async (req, res, next) => {
+        setRequestModel(req.body?.model)
         const availableAccounts = accountManager.accountTokens.filter(account =>
             account.cli_info && account.cli_info.request_number < DEFAULT_CLI_QUOTA_LIMIT
         )

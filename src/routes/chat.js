@@ -17,6 +17,9 @@ const {
     handleOpenAIVideoGeneration
 } = require('../controllers/chat.image.video.js')
 
+const { resolveCandidates, runWithFallback, cloneBody } = require('../utils/model-fallback.js')
+const { setRequestModel } = require('../utils/request-context.js')
+
 const upload = multer({
     storage: multer.memoryStorage(),
     limits: {
@@ -57,17 +60,46 @@ const selectChatCompletion = (req, res, next) => {
     const chatType = req.body.chat_type
     const chatCompletion = ChatCompletionMap[chatType]
     if (chatCompletion) {
-        chatCompletion(req, res, next)
-    } else {
-        handleImageVideoCompletion(req, res, next)
+        return chatCompletion(req, res, next)
     }
+    return handleImageVideoCompletion(req, res, next)
+}
+
+/** 一次候选尝试：provider 直接调用；qwen 走原中间件链，并把结果 Promise 返回给回退器 */
+const attemptChat = async (req, res) => {
+    if (isZaiModel(req.body?.model)) return handleZaiChatCompletion(req, res)
+    if (isKimiModel(req.body?.model)) return handleKimiChatCompletion(req, res)
+    if (isMinimaxModel(req.body?.model)) return handleMinimaxChatCompletion(req, res)
+    if (isMioraModel(req.body?.model)) return handleMioraChatCompletion(req, res)
+
+    let advanced = false
+    await processRequestBody(req, res, () => { advanced = true })
+    if (!advanced) return
+    return selectChatCompletion(req, res, () => {})
 }
 
 router.post('/v1/chat/completions',
     apiKeyVerify,
-    dispatchByModel,
-    processRequestBody,
-    selectChatCompletion
+    (req, res, next) => { setRequestModel(req.body?.model); next() },
+    async (req, res, next) => {
+        const { alias, candidates } = resolveCandidates(req.body?.model)
+        // 未命中别名：保持原有单次分发，零额外开销
+        if (!alias) return dispatchByModel(req, res, next)
+
+        const rawBody = cloneBody(req.body)
+        await runWithFallback({
+            req,
+            res,
+            candidates,
+            label: `alias:${alias}`,
+            attempt: (candidate, proxy) => {
+                req.body = cloneBody(rawBody)
+                req.body.model = candidate
+                setRequestModel(candidate)
+                return attemptChat(req, proxy)
+            }
+        })
+    }
 )
 
 router.post('/v1/images/generations',

@@ -1,6 +1,8 @@
 const { generateUUID } = require('../../utils/tools.js')
 const { createUsageObject } = require('../../utils/precise-tokenizer.js')
 const { logger } = require('../../utils/logger')
+const usageLedger = require('../../utils/usage-ledger.js')
+const { getRequestModel } = require('../../utils/request-context.js')
 const {
     buildToolSystemPrompt,
     foldToolMessages,
@@ -73,14 +75,16 @@ const buildZaiMessages = (messages) => {
     return { messages: out, lastUserText }
 }
 
-const attributeUsage = (account, usage) => {
+const attributeUsage = (account, usage, model) => {
     if (!account?.email || !usage) return
+    const input = Number(usage.prompt_tokens) || 0
+    const output = Number(usage.completion_tokens) || 0
     try {
-        pool.accumulateStats(account.email, {
-            input: Number(usage.prompt_tokens) || 0,
-            output: Number(usage.completion_tokens) || 0
-        })
+        pool.accumulateStats(account.email, { input, output })
     } catch (e) { /* 静默 */ }
+    try {
+        usageLedger.record({ model: model || getRequestModel(), channel: 'zai', input, output, calls: 1 })
+    } catch (_) {}
 }
 
 const buildErrorMessage = (error) => {
@@ -262,7 +266,7 @@ const runZaiCompletion = async (rawBody, handlers = {}) => {
     }
     let usage = createUsageObject(rawBody.messages || '', reasoning + content, null)
     usage.total_tokens = usage.prompt_tokens + usage.completion_tokens
-    attributeUsage(account, usage)
+    attributeUsage(account, usage, model)
 
     const finishReason = toolCalls.length > 0 ? 'tool_calls' : 'stop'
     return { content: cleanedContent, reasoning, toolCalls, usage, finishReason, model }

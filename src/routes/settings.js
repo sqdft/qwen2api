@@ -8,6 +8,8 @@ const { logger } = require('../utils/logger')
 
 const dataPersistence = new DataPersistence()
 
+// 当前部署是否支持运行时设置持久化（none 模式下只能改内存，重启即丢失）
+const canPersist = () => config.dataSaveMode === 'file' || config.dataSaveMode === 'redis'
 
 router.get('/settings', adminKeyVerify, async (req, res) => {
   // 分离管理员密钥和普通密钥
@@ -27,7 +29,11 @@ router.get('/settings', adminKeyVerify, async (req, res) => {
     searchInfoMode: config.searchInfoMode,
     chatRetryCount: config.chatRetryCount,
     chatRetryBackoffMs: config.chatRetryBackoffMs,
-    minimaxThinking: config.minimaxThinking
+    minimaxThinking: config.minimaxThinking,
+    modelAliases: config.modelAliases || {},
+    // UI 用来标注「已持久化 / 仅本次运行生效」
+    dataSaveMode: config.dataSaveMode,
+    persistenceAvailable: canPersist()
   })
 })
 
@@ -136,9 +142,21 @@ router.post('/setAutoRefresh', adminKeyVerify, async (req, res) => {
     }
     config.autoRefresh = autoRefresh
     config.autoRefreshInterval = autoRefreshInterval || 6 * 60 * 60
+    // 立即重建令牌刷新定时器，否则改了开关旧定时器仍在跑 / 新定时器不会建
+    try {
+      require('../utils/account').applyAutoRefreshSchedule()
+    } catch (error) {
+      logger.warn(`重建自动刷新定时器失败: ${error.message}`, 'CONFIG')
+    }
+    const persisted = await dataPersistence.saveSettings({
+      autoRefresh: config.autoRefresh,
+      autoRefreshInterval: config.autoRefreshInterval
+    })
+    logger.info(`自动刷新设置更新: enabled=${config.autoRefresh}, interval=${config.autoRefreshInterval}s (持久化: ${persisted ? '是' : '否'})`, 'CONFIG')
     res.json({
       status: true,
-      message: '自动刷新设置更新成功'
+      message: '自动刷新设置更新成功',
+      persisted
     })
   } catch (error) {
     logger.error('更新自动刷新设置失败', 'CONFIG', '', error)
@@ -156,9 +174,12 @@ router.post('/setBatchLoginConcurrency', adminKeyVerify, async (req, res) => {
     }
 
     config.batchLoginConcurrency = concurrency
+    const persisted = await dataPersistence.saveSettings({ batchLoginConcurrency: concurrency })
+    logger.info(`批量登录并发数更新: ${concurrency} (持久化: ${persisted ? '是' : '否'})`, 'CONFIG')
     res.json({
       status: true,
-      message: '批量登录并发数更新成功'
+      message: '批量登录并发数更新成功',
+      persisted
     })
   } catch (error) {
     logger.error('更新批量登录并发数失败', 'CONFIG', '', error)
@@ -175,9 +196,12 @@ router.post('/setOutThink', adminKeyVerify, async (req, res) => {
     }
 
     config.outThink = outThink
+    const persisted = await dataPersistence.saveSettings({ outThink })
+    logger.info(`思考输出设置更新: ${outThink} (持久化: ${persisted ? '是' : '否'})`, 'CONFIG')
     res.json({
       status: true,
-      message: '思考输出设置更新成功'
+      message: '思考输出设置更新成功',
+      persisted
     })
   } catch (error) {
     logger.error('更新思考输出设置失败', 'CONFIG', '', error)
@@ -194,9 +218,12 @@ router.post('/setLegacyReasoning', adminKeyVerify, async (req, res) => {
     }
 
     config.legacyReasoningInContent = legacyReasoningInContent
+    const persisted = await dataPersistence.saveSettings({ legacyReasoningInContent })
+    logger.info(`推理格式设置更新: legacy=${legacyReasoningInContent} (持久化: ${persisted ? '是' : '否'})`, 'CONFIG')
     res.json({
       status: true,
-      message: '推理格式设置更新成功'
+      message: '推理格式设置更新成功',
+      persisted
     })
   } catch (error) {
     logger.error('更新推理格式设置失败', 'CONFIG', '', error)
@@ -213,9 +240,12 @@ router.post('/search-info-mode', adminKeyVerify, async (req, res) => {
     }
 
     config.searchInfoMode = searchInfoMode
+    const persisted = await dataPersistence.saveSettings({ searchInfoMode })
+    logger.info(`搜索信息模式更新: ${searchInfoMode} (持久化: ${persisted ? '是' : '否'})`, 'CONFIG')
     res.json({
       status: true,
-      message: '搜索信息模式更新成功'
+      message: '搜索信息模式更新成功',
+      persisted
     })
   } catch (error) {
     logger.error('更新搜索信息模式失败', 'CONFIG', '', error)
@@ -282,6 +312,25 @@ router.post('/setRetryConfig', adminKeyVerify, async (req, res) => {
     })
   } catch (error) {
     logger.error('更新聊天 retry 配置失败', 'CONFIG', '', error)
+    res.status(500).json({ error: error.message })
+  }
+})
+
+// 更新模型别名 / 自动降级链
+router.post('/setModelAliases', adminKeyVerify, async (req, res) => {
+  try {
+    const raw = req.body?.modelAliases
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return res.status(400).json({ error: 'modelAliases 必须是对象，如 {"gpt-4o": ["glm-5.2","kimi-k2.5"]}' })
+    }
+    const { normalizeAliases } = require('../utils/model-fallback')
+    const aliases = normalizeAliases(raw)
+    config.modelAliases = aliases
+    const persisted = await dataPersistence.saveSettings({ modelAliases: aliases })
+    logger.info(`模型别名更新: ${Object.keys(aliases).length} 条 (持久化: ${persisted ? '是' : '否'})`, 'CONFIG')
+    res.json({ status: true, message: '模型别名更新成功', modelAliases: aliases, persisted })
+  } catch (error) {
+    logger.error('更新模型别名失败', 'CONFIG', '', error)
     res.status(500).json({ error: error.message })
   }
 })

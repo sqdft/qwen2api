@@ -314,6 +314,15 @@ class KimiAccountPool {
 
     markCooldown(account, ms = 30_000) { if (account) this.cooldowns.set(account.id, Date.now() + Math.max(ms, 0)) }
 
+    /** 清除账号冷却标记（手动恢复用） */
+    clearCooldown(id) {
+        const account = this.accounts.find(item => item.id === id || item.email === id)
+        if (!account) return { ok: false, error: 'Kimi 账号不存在' }
+        this.cooldowns.delete(account.id)
+        this.clearModelBlocks(account.id)
+        return { ok: true }
+    }
+
     _modelBlockKey(accountId, modelKey) { return `${accountId}::${String(modelKey || '').toLowerCase()}` }
 
     /** 该账号在这个模型上是否已被上游判定为「需要订阅」 */

@@ -21,6 +21,9 @@ const minimaxAccountsRouter = require('./routes/minimax-accounts.js')
 const mioraAccountsRouter = require('./routes/miora-accounts.js')
 const settingsRouter = require('./routes/settings.js')
 const logsRouter = require('./routes/logs.js')
+const healthRouter = require('./routes/health.js')
+const diagnosticsRouter = require('./routes/diagnostics.js')
+const usageRouter = require('./routes/usage.js')
 
 if (config.dataSaveMode === 'file') {
   if (!fs.existsSync(path.join(__dirname, '../data/data.json'))) {
@@ -49,6 +52,17 @@ app.use(bodyParser.json({ limit: '128mb' }))
 app.use(bodyParser.urlencoded({ limit: '128mb', extended: true }))
 app.use(cors())
 
+// 每个请求分配 requestId：回写响应头，并通过 AsyncLocalStorage 带到该请求的异步日志里
+app.use((req, res, next) => {
+  const incoming = String(req.headers['x-request-id'] || '').trim()
+  const requestId = incoming && incoming.length <= 64
+    ? incoming
+    : `req_${require('crypto').randomUUID().replace(/-/g, '').slice(0, 12)}`
+  req.requestId = requestId
+  res.setHeader('X-Request-Id', requestId)
+  require('./utils/request-context').runWithRequestId(requestId, next)
+})
+
 // API路由
 app.use(modelsRouter)
 app.use(chatRouter)
@@ -63,6 +77,10 @@ app.use('/api', minimaxAccountsRouter)
 app.use('/api', mioraAccountsRouter)
 app.use('/api', settingsRouter)
 app.use('/api', logsRouter)
+app.use('/api', diagnosticsRouter)
+app.use('/api', usageRouter)
+// 探活端点放在静态资源之前，避免被 SPA 回退吞掉
+app.use(healthRouter)
 
 const dashboardDistPath = path.join(__dirname, '../public/dist')
 const dashboardIndexPath = path.join(dashboardDistPath, 'index.html')
@@ -132,6 +150,36 @@ const applyPersistedSettings = async () => {
     if (persisted.minimaxThinking !== undefined && ['auto', 'on', 'off'].includes(persisted.minimaxThinking)) {
       config.minimaxThinking = persisted.minimaxThinking
     }
+    if (persisted.modelAliases && typeof persisted.modelAliases === 'object' && !Array.isArray(persisted.modelAliases)) {
+      try {
+        config.modelAliases = require('./utils/model-fallback').normalizeAliases(persisted.modelAliases)
+      } catch (_) {}
+    }
+    if (typeof persisted.autoRefresh === 'boolean') {
+      config.autoRefresh = persisted.autoRefresh
+    }
+    if (persisted.autoRefreshInterval !== undefined && persisted.autoRefreshInterval !== '') {
+      const v = parseInt(persisted.autoRefreshInterval, 10)
+      if (!isNaN(v) && v >= 1) config.autoRefreshInterval = v
+    }
+    if (persisted.batchLoginConcurrency !== undefined && persisted.batchLoginConcurrency !== '') {
+      const v = parseInt(persisted.batchLoginConcurrency, 10)
+      if (!isNaN(v) && v >= 1 && v <= 20) config.batchLoginConcurrency = v
+    }
+    if (typeof persisted.outThink === 'boolean') {
+      config.outThink = persisted.outThink
+    }
+    if (typeof persisted.legacyReasoningInContent === 'boolean') {
+      config.legacyReasoningInContent = persisted.legacyReasoningInContent
+    }
+    if (persisted.searchInfoMode !== undefined && ['table', 'text'].includes(persisted.searchInfoMode)) {
+      config.searchInfoMode = persisted.searchInfoMode
+    }
+    // 账户管理器在 require 阶段已用 env/默认值建过刷新定时器，
+    // 持久化设置覆盖 config 后需要重建，才能让 autoRefresh 真正生效
+    try {
+      require('./utils/account').applyAutoRefreshSchedule()
+    } catch (_) {}
     // The admin key always comes from .env; only regular keys are persisted.
     if (Array.isArray(persisted.regularApiKeys)) {
       const regularKeys = [...new Set(persisted.regularApiKeys

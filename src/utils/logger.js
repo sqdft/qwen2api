@@ -1,5 +1,6 @@
 const fs = require('fs')
 const path = require('path')
+const { getRequestId } = require('./request-context')
 
 /**
  * 日志管理器
@@ -148,11 +149,13 @@ class Logger {
       message
     ].filter(Boolean).join(' ')
 
-    // 文件输出格式（无颜色）
+    // 文件输出格式（无颜色）；带 requestId，便于和单次请求对齐
+    const requestId = getRequestId()
     const fileMessage = [
       timestamp,
       levelStr,
       moduleStr,
+      requestId ? `[rid:${requestId}]` : '',
       emojiStr,
       message
     ].filter(Boolean).join(' ')
@@ -274,6 +277,7 @@ class Logger {
       time: Date.now(),
       level,
       module: String(module || ''),
+      requestId: getRequestId(),
       emoji: String(emoji || this.emojis[level] || ''),
       message: this.sanitizeText(message),
       data: data === null ? null : this.sanitizeData(data)
@@ -289,12 +293,14 @@ class Logger {
     const level = String(filters.level || '').trim().toUpperCase()
     const module = String(filters.module || '').trim().toUpperCase()
     const search = String(filters.search || '').trim().toLowerCase()
+    const requestId = String(filters.requestId || '').trim()
     const limit = Math.min(this.options.maxMemoryEntries, Math.max(1, Number(filters.limit) || 300))
     const filtered = this.entries.filter(entry => {
       if (level && entry.level !== level) return false
       if (module && entry.module.toUpperCase() !== module) return false
+      if (requestId && entry.requestId !== requestId) return false
       if (search) {
-        const haystack = `${entry.timestamp} ${entry.level} ${entry.module} ${entry.message} ${JSON.stringify(entry.data || '')}`.toLowerCase()
+        const haystack = `${entry.timestamp} ${entry.level} ${entry.module} ${entry.requestId || ''} ${entry.message} ${JSON.stringify(entry.data || '')}`.toLowerCase()
         if (!haystack.includes(search)) return false
       }
       return true
@@ -313,7 +319,7 @@ class Logger {
   }
 
   formatEntryText(entry) {
-    const parts = [entry.timestamp, `[${entry.level}]`, entry.module ? `[${entry.module}]` : '', entry.emoji, entry.message].filter(Boolean)
+    const parts = [entry.timestamp, `[${entry.level}]`, entry.module ? `[${entry.module}]` : '', entry.requestId ? `[rid:${entry.requestId}]` : '', entry.emoji, entry.message].filter(Boolean)
     const dataText = entry.data === null ? '' : `\n${JSON.stringify(entry.data, null, 2)}`
     return `${parts.join(' ')}${dataText}`
   }
@@ -392,7 +398,7 @@ ${JSON.stringify(entry.data, null, 2)}`
 // 创建默认实例
 const defaultLogger = new Logger({
   level: process.env.LOG_LEVEL || 'INFO',
-  enableFileLog: process.env.ENABLE_FILE_LOG === 'true',
+  enableFileLog: process.env.ENABLE_FILE_LOG !== 'false',
   maxMemoryEntries: process.env.LOG_MEMORY_LIMIT || 2000,
   showModule: true,
   showTimestamp: true,

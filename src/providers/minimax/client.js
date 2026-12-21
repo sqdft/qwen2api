@@ -6,6 +6,8 @@ const { logger } = require('../../utils/logger')
 const config = require('../../config')
 const { buildToolSystemPrompt, foldToolMessages, createToolCallStreamParser } = require('../../utils/tool-prompt.js')
 const { combineSignals } = require('../../utils/abort.js')
+const usageLedger = require('../../utils/usage-ledger.js')
+const { getRequestModel } = require('../../utils/request-context.js')
 
 // 区域：global = 国际站 agent.minimax.io（请求必须走境外出口代理）；cn = 国内站 agent.minimax.cn（直连）
 const REGION = String(process.env.MINIMAX_REGION || 'global').toLowerCase() === 'cn' ? 'cn' : 'global'
@@ -532,7 +534,11 @@ async function complete(rawBody, handlers = {}) {
     if (!content && output) content = output
     // 清掉上游内部的前端交付标记（引用的是上游沙箱工作区文件，对调用方无意义）
     content = content.replace(/<deliver-assets>[\s\S]*?<\/deliver-assets>/gi, '').replace(/[ \t]+$/, '')
-    pool.release(result.account, { success: content ? true : false, usage: { input: Math.ceil(promptText.length / 4), output: Math.ceil(content.length / 4) } })
+    const usage = { input: Math.ceil(promptText.length / 4), output: Math.ceil(content.length / 4) }
+    pool.release(result.account, { success: content ? true : false, usage })
+    try {
+        usageLedger.record({ model: getRequestModel() || rawBody.model, channel: 'minimax', input: usage.input, output: usage.output, calls: 1 })
+    } catch (_) {}
     return { content, toolCalls: collectedToolCalls, finishReason: collectedToolCalls.length > 0 ? 'tool_calls' : 'stop', model: requestedModel, account: result.account }
 }
 

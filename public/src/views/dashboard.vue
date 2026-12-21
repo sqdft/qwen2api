@@ -229,7 +229,21 @@
             <svg v-if="refreshingTokens.includes(token.email)" class="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="m4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
             {{ refreshingTokens.includes(token.email) ? t('dash.refreshing') : t('dash.refreshToken') }}
           </button>
+          <button type="button" class="btn btn-soft btn-sm flex-1" @click="toggleQwenAccount(token)">{{ token.enabled === false ? t('dash.acct.enable') : t('dash.acct.disable') }}</button>
+          <button type="button" class="btn btn-soft btn-sm flex-1" @click="resetQwenAccount(token.email)">{{ t('dash.acct.resetCooldown') }}</button>
+          <button type="button" class="btn btn-soft btn-sm flex-1" :disabled="probingAccounts.includes(token.email)" @click="probeQwenAccount(token.email)">{{ probingAccounts.includes(token.email) ? t('dash.acct.probing') : t('dash.acct.probe') }}</button>
+          <button type="button" class="btn btn-soft btn-sm flex-1" @click="loadKeeperStatus()">{{ t('dash.acct.keeper') }}</button>
           <button type="button" class="btn btn-danger btn-sm flex-1" @click="deleteToken(token.email)">{{ t('dash.deleteAccount') }}</button>
+        </div>
+        <div v-if="probeResults[token.email]" class="mx-4 mb-3 rounded-xl border px-3 py-2 text-xs leading-5" :class="probeResults[token.email].available ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'">
+          <div class="font-semibold">{{ t('dash.acct.probeResult') }}：{{ probeResults[token.email].available ? t('dash.acct.probeAvailable') : t('dash.acct.probeUnavailable') }}</div>
+          <div v-for="check in probeResults[token.email].checks || []" :key="check.name">{{ check.ok ? '✓' : '✗' }} {{ check.name }}: {{ check.detail }}</div>
+        </div>
+        <div v-if="keeperStatus[token.email]" class="mx-4 mb-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-800">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span>{{ t('dash.acct.keeperStatus', { min: Math.max(0, Math.round((keeperStatus[token.email].expiresInSeconds || 0) / 60)), running: keeperStatus[token.email].browserRunning ? t('dash.acct.keeperRunning') : t('dash.acct.keeperIdle') }) }}</span>
+            <button type="button" class="btn btn-soft btn-sm" @click="refreshKeeper(token.email)">{{ t('dash.acct.keeperRefresh') }}</button>
+          </div>
         </div>
       </article>
     </div>
@@ -386,10 +400,15 @@
           <div class="mt-1.5 truncate text-xs text-slate-400">{{ account.email || account.id }}</div>
           <div class="mt-1 text-xs text-slate-500">{{ t('dash.minimax.usage', { input: account.stats?.chat?.input || 0, output: account.stats?.chat?.output || 0 }) }}</div>
           <div class="mt-1 text-xs" :class="minimaxCheckedInToday(account) ? 'text-emerald-600' : 'text-amber-600'">{{ minimaxCheckedInToday(account) ? t('dash.minimax.checkinToday', { points: account.checkin?.lastPoints || 0 }) : t('dash.minimax.checkinPending') }}</div>
-          <div class="mt-3 flex gap-2">
+          <div class="mt-3 flex flex-wrap gap-2">
             <button type="button" class="btn btn-soft btn-sm flex-1" :disabled="!account.hasWebProfile" :title="account.hasWebProfile ? '' : t('dash.minimax.openWebDisabled')" @click="openMinimaxWebPage(account)">{{ t('dash.minimax.openWeb') }}</button>
             <button type="button" class="btn btn-soft btn-sm flex-1" @click="toggleMinimaxAccount(account)">{{ account.enabled ? t('dash.minimax.disable') : t('dash.minimax.enable') }}</button>
+            <button type="button" class="btn btn-soft btn-sm flex-1" @click="resetMinimaxAccount(account)">{{ t('dash.acct.resetCooldown') }}</button>
+            <button type="button" class="btn btn-soft btn-sm flex-1" @click="probeMinimaxAccount(account)">{{ t('dash.acct.probe') }}</button>
             <button type="button" class="btn btn-danger btn-sm flex-1" @click="deleteMinimaxAccount(account)">{{ t('dash.minimax.delete') }}</button>
+          </div>
+          <div v-if="probeResults[account.id]" class="mt-2 rounded-xl border px-3 py-2 text-xs leading-5" :class="probeResults[account.id].available ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'">
+            <div v-for="check in probeResults[account.id].checks || []" :key="check.name">{{ check.ok ? '✓' : '✗' }} {{ check.name }}: {{ check.detail }}</div>
           </div>
         </article>
       </div>
@@ -462,9 +481,14 @@
           </div>
           <div class="mt-1.5 truncate text-xs text-slate-400">{{ account.email || account.id }}</div>
           <div class="mt-1 text-xs text-slate-500">{{ t('dash.kimi.usage', { input: account.stats?.chat?.input || 0, output: account.stats?.chat?.output || 0 }) }}</div>
-          <div class="mt-3 flex gap-2">
+          <div class="mt-3 flex flex-wrap gap-2">
             <button type="button" class="btn btn-soft btn-sm flex-1" @click="toggleKimiAccount(account)">{{ account.enabled ? t('dash.kimi.disable') : t('dash.kimi.enable') }}</button>
+            <button type="button" class="btn btn-soft btn-sm flex-1" @click="resetKimiAccount(account)">{{ t('dash.acct.resetCooldown') }}</button>
+            <button type="button" class="btn btn-soft btn-sm flex-1" @click="probeKimiAccount(account)">{{ t('dash.acct.probe') }}</button>
             <button type="button" class="btn btn-danger btn-sm flex-1" @click="deleteKimiAccount(account)">{{ t('dash.kimi.delete') }}</button>
+          </div>
+          <div v-if="probeResults[account.id]" class="mt-2 rounded-xl border px-3 py-2 text-xs leading-5" :class="probeResults[account.id].available ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'">
+            <div v-for="check in probeResults[account.id].checks || []" :key="check.name">{{ check.ok ? '✓' : '✗' }} {{ check.name }}: {{ check.detail }}</div>
           </div>
         </article>
       </div>
@@ -560,9 +584,15 @@
             {{ t('dash.zai.expires') }}: {{ zaiFormatExpires(account.expires) }}
             <template v-if="account.stats?.chat"> · {{ t('dash.zai.usage', { input: account.stats.chat.input || 0, output: account.stats.chat.output || 0 }) }}</template>
           </div>
-          <div class="mt-3 flex gap-2">
+          <div class="mt-3 flex flex-wrap gap-2">
             <button type="button" class="btn btn-soft btn-sm flex-1" @click="openZaiUpdateTokenModal(account)">{{ t('dash.zai.updateToken') }}</button>
+            <button type="button" class="btn btn-soft btn-sm flex-1" @click="toggleZaiAccount(account)">{{ account.enabled === false ? t('dash.acct.enable') : t('dash.acct.disable') }}</button>
+            <button type="button" class="btn btn-soft btn-sm flex-1" @click="resetZaiAccount(account.email)">{{ t('dash.acct.resetCooldown') }}</button>
+            <button type="button" class="btn btn-soft btn-sm flex-1" @click="probeZaiAccount(account.email)">{{ t('dash.acct.probe') }}</button>
             <button type="button" class="btn btn-danger btn-sm flex-1" @click="deleteZaiAccount(account.email)">{{ t('dash.zai.delete') }}</button>
+          </div>
+          <div v-if="probeResults[account.email]" class="mt-2 rounded-xl border px-3 py-2 text-xs leading-5" :class="probeResults[account.email].available ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'">
+            <div v-for="check in probeResults[account.email].checks || []" :key="check.name">{{ check.ok ? '✓' : '✗' }} {{ check.name }}: {{ check.detail }}</div>
           </div>
         </article>
       </div>
@@ -813,6 +843,11 @@ const showDeleteAllConfirm = ref(false)
 const isRefreshingAll = ref(false)
 const isForceRefreshingAll = ref(false)
 const refreshingTokens = ref([])
+// 账号治理：在线探测结果与进行中状态
+const probeResults = ref({})
+const probingAccounts = ref([])
+// Qwen keeper 凭据状态（email → { expiresInSeconds, browserRunning, ... }）
+const keeperStatus = ref({})
 
 // Per-account stats (Qwen2API-3wg.2)
 const accountStats = ref({})
@@ -862,7 +897,8 @@ const STATUS_EMOJI = Object.freeze({
   token_expiring: '🪫',
   cli_unsupported: '⚪',
   cli_disabled: '⚪',
-  cli_pending: '🔵'
+  cli_pending: '🔵',
+  disabled: '⏸️'
 })
 const nowTick = ref(Date.now())
 let tickInterval = null
@@ -905,7 +941,8 @@ const STATUS_TONE = Object.freeze({
   token_expiring: 'badge-warn',
   cli_unsupported: 'badge-muted',
   cli_disabled: 'badge-muted',
-  cli_pending: 'badge-info'
+  cli_pending: 'badge-info',
+  disabled: 'badge-muted'
 })
 const STATUS_DOT = Object.freeze({
   active: 'bg-emerald-500',
@@ -916,7 +953,8 @@ const STATUS_DOT = Object.freeze({
   token_expiring: 'bg-amber-500',
   cli_unsupported: 'bg-slate-400',
   cli_disabled: 'bg-slate-400',
-  cli_pending: 'bg-indigo-500'
+  cli_pending: 'bg-indigo-500',
+  disabled: 'bg-slate-400'
 })
 const statusTone = (email) => STATUS_TONE[getStatusKind(email)] || 'badge-muted'
 const statusDot = (email) => STATUS_DOT[getStatusKind(email)] || 'bg-slate-400'
@@ -983,6 +1021,9 @@ const getStatusTooltip = (email) => {
   const entry = accountStats.value[email]
   const s = entry?.status
   const kind = s?.kind || 'active'
+  if (kind === 'disabled') {
+    return t('dash.acct.status.disabled')
+  }
   if (kind === 'captcha' && typeof s?.securityChallengeUntil === 'number') {
     return t('dash.acct.status.captcha', { until: formatCountdown(s.securityChallengeUntil - nowTick.value) })
   }
@@ -1473,6 +1514,65 @@ const refreshToken = async (email) => {
   }
 }
 
+// ===== 账号治理：启用/停用、解除冷却、在线探测（Qwen） =====
+const toggleQwenAccount = async (token) => {
+  try {
+    const next = token.enabled === false
+    await axios.post('/api/toggleAccount', { email: token.email, enabled: next }, { headers: getAuthHeaders() })
+    await getTokens()
+    showToast(next ? t('msg.accountEnabled') : t('msg.accountDisabled'))
+  } catch (error) {
+    showToast(t('msg.accountToggleFailed') + (error.response?.data?.error || error.message), 'error')
+  }
+}
+
+const resetQwenAccount = async (email) => {
+  try {
+    await axios.post('/api/resetAccount', { email }, { headers: getAuthHeaders() })
+    await fetchAccountStats()
+    showToast(t('msg.accountResetSuccess'))
+  } catch (error) {
+    showToast(t('msg.accountResetFailed') + (error.response?.data?.error || error.message), 'error')
+  }
+}
+
+const loadKeeperStatus = async () => {
+  try {
+    const res = await axios.get('/api/qwen/keeperStatus', { headers: getAuthHeaders() })
+    const map = {}
+    for (const item of res.data?.keepers || []) {
+      if (item?.email) map[item.email] = item
+    }
+    keeperStatus.value = map
+  } catch (error) {
+    showToast(t('msg.keeperStatusFailed') + (error.response?.data?.error || error.message), 'error')
+  }
+}
+
+const refreshKeeper = async (email) => {
+  try {
+    const res = await axios.post('/api/qwen/keeperRefresh', { email, force: true }, { headers: getAuthHeaders() })
+    await loadKeeperStatus()
+    showToast(res.data?.ok ? t('msg.keeperRefreshSuccess') : (res.data?.error || t('msg.keeperRefreshFailed')), res.data?.ok ? 'success' : 'warning')
+  } catch (error) {
+    showToast(t('msg.keeperRefreshFailed') + (error.response?.data?.error || error.message), 'error')
+  }
+}
+
+const probeQwenAccount = async (email) => {
+  if (probingAccounts.value.includes(email)) return
+  probingAccounts.value.push(email)
+  try {
+    const res = await axios.post('/api/probeAccount', { email }, { headers: getAuthHeaders() })
+    probeResults.value = { ...probeResults.value, [email]: res.data }
+    showToast(res.data.available ? t('msg.probeOk') : t('msg.probeWarn'), res.data.available ? 'success' : 'warning')
+  } catch (error) {
+    showToast(t('msg.probeFailed') + (error.response?.data?.error || error.message), 'error')
+  } finally {
+    probingAccounts.value = probingAccounts.value.filter(item => item !== email)
+  }
+}
+
 const refreshAllAccounts = async () => {
   if (isRefreshingAll.value) return
 
@@ -1627,6 +1727,8 @@ const importMinimaxHar = async () => {
 }
 const loadMinimaxAccounts = async () => { try { const res = await axios.get('/api/minimax/getAllAccounts', { headers: minimaxAuthHeaders() }); minimaxAccounts.value = res.data.accounts || res.data.data || []; minimaxHealth.value = { total: res.data.total || 0, available: res.data.available || 0 } } catch (error) { console.error('loadMinimaxAccounts error:', error) } }
 const toggleMinimaxAccount = async account => { try { await axios.post('/api/minimax/toggleAccount', { id: account.id, enabled: !account.enabled }, { headers: minimaxAuthHeaders() }); await loadMinimaxAccounts() } catch (error) { showToast(error.response?.data?.error || error.message, 'error') } }
+const resetMinimaxAccount = async account => { try { await axios.post('/api/minimax/resetAccount', { id: account.id }, { headers: minimaxAuthHeaders() }); await loadMinimaxAccounts(); showToast(t('msg.accountResetSuccess')) } catch (error) { showToast(t('msg.accountResetFailed') + (error.response?.data?.error || error.message), 'error') } }
+const probeMinimaxAccount = async account => { try { const res = await axios.post('/api/minimax/probeAccount', { id: account.id }, { headers: minimaxAuthHeaders() }); probeResults.value = { ...probeResults.value, [account.id]: res.data }; showToast(res.data.available ? t('msg.probeOk') : t('msg.probeWarn'), res.data.available ? 'success' : 'warning') } catch (error) { showToast(t('msg.probeFailed') + (error.response?.data?.error || error.message), 'error') } }
 const deleteMinimaxAccount = async account => { if (!(await askConfirm({ title: t('dash.minimax.delete'), description: t('msg.minimax.deleteConfirm'), confirmText: t('dash.confirmDelete'), danger: true }))) return; try { await axios.post('/api/minimax/deleteAccount', { id: account.id }, { headers: minimaxAuthHeaders() }); showToast(t('msg.minimax.deleteSuccess')); await loadMinimaxAccounts() } catch (error) { showToast(t('msg.minimax.deleteFailed') + (error.response?.data?.error || error.message), 'error') } }
 const openMinimaxWebPage = async account => { try { const res = await axios.post('/api/minimax/openWeb', { id: account.id }, { headers: minimaxAuthHeaders() }); showToast(res.data?.message || t('msg.minimax.webOpened')) } catch (error) { showToast(t('msg.minimax.webOpenFailed') + (error.response?.data?.error || error.message), 'error') } }
 const minimaxCheckedInToday = account => { if (!account.checkin?.lastDate) return false; const d = new Date(); const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; return account.checkin.lastDate === today }
@@ -1652,6 +1754,8 @@ const openKimiAddModal = () => { kimiNewAccount.value = { refreshToken: '', disp
 const closeKimiAddModal = () => { showKimiAddModal.value = false }
 const addKimiAccount = async () => { kimiAdding.value = true; try { await axios.post('/api/kimi/addAccount', { refreshToken: kimiNewAccount.value.refreshToken.trim(), displayName: kimiNewAccount.value.displayName.trim() }, { headers: kimiAuthHeaders() }); showToast(t('msg.kimi.addSuccess')); closeKimiAddModal(); await loadKimiAccounts() } catch (error) { showToast(t('msg.kimi.addFailed') + (error.response?.data?.error || error.message), 'error') } finally { kimiAdding.value = false } }
 const toggleKimiAccount = async account => { try { await axios.post('/api/kimi/toggleAccount', { id: account.id, enabled: !account.enabled }, { headers: kimiAuthHeaders() }); await loadKimiAccounts() } catch (error) { showToast(error.response?.data?.error || error.message, 'error') } }
+const resetKimiAccount = async account => { try { await axios.post('/api/kimi/resetAccount', { id: account.id }, { headers: kimiAuthHeaders() }); await loadKimiAccounts(); showToast(t('msg.accountResetSuccess')) } catch (error) { showToast(t('msg.accountResetFailed') + (error.response?.data?.error || error.message), 'error') } }
+const probeKimiAccount = async account => { try { const res = await axios.post('/api/kimi/probeAccount', { id: account.id }, { headers: kimiAuthHeaders() }); probeResults.value = { ...probeResults.value, [account.id]: res.data }; showToast(res.data.available ? t('msg.probeOk') : t('msg.probeWarn'), res.data.available ? 'success' : 'warning') } catch (error) { showToast(t('msg.probeFailed') + (error.response?.data?.error || error.message), 'error') } }
 const deleteKimiAccount = async account => { if (!(await askConfirm({ title: t('dash.kimi.delete'), description: t('msg.kimi.deleteConfirm'), confirmText: t('dash.confirmDelete'), danger: true }))) return; try { await axios.post('/api/kimi/deleteAccount', { id: account.id }, { headers: kimiAuthHeaders() }); showToast(t('msg.kimi.deleteSuccess')); await loadKimiAccounts() } catch (error) { showToast(t('msg.kimi.deleteFailed') + (error.response?.data?.error || error.message), 'error') } }
 const stopKimiBindingPolling = () => { if (kimiBindingPollTimer) { clearInterval(kimiBindingPollTimer); kimiBindingPollTimer = null } }
 const pollKimiBindingStatus = () => { stopKimiBindingPolling(); kimiBindingPollTimer = setInterval(async () => { try { const res = await axios.get('/api/kimi/bindingStatus', { headers: kimiAuthHeaders() }); kimiBinding.value = res.data; if (res.data.state !== 'waiting_login' && res.data.state !== 'idle') { stopKimiBindingPolling(); if (res.data.state === 'success') { showToast(t('msg.kimi.bindSuccess')); await loadKimiAccounts() } } } catch (_) { stopKimiBindingPolling() } }, 2000) }
@@ -1789,6 +1893,7 @@ const zaiFormatExpires = (expires) => {
 
 const zaiStatusBadge = (account) => {
   const status = account.status || {}
+  if (account.enabled === false) return 'badge-muted'
   if (status.cooldownEndsAt && status.cooldownEndsAt > Date.now()) return 'badge-bad'
   if (status.lastErrorAt) return 'badge-bad'
   return 'badge-ok'
@@ -1796,6 +1901,7 @@ const zaiStatusBadge = (account) => {
 
 const zaiStatusLabel = (account) => {
   const status = account.status || {}
+  if (account.enabled === false) return t('dash.acct.disabled')
   if (status.cooldownEndsAt && status.cooldownEndsAt > Date.now()) return t('dash.zai.statusCooldown')
   const typeText = {
     token_invalid: t('dash.zai.statusTokenInvalid'),
@@ -1855,6 +1961,36 @@ const updateZaiToken = async () => {
     showToast(t('msg.zai.updateFailed') + (error.response?.data?.error || error.message), 'error')
   } finally {
     zaiUpdating.value = false
+  }
+}
+
+const toggleZaiAccount = async (account) => {
+  try {
+    await axios.post('/api/zai/toggleAccount', { email: account.email, enabled: account.enabled === false }, { headers: zaiAuthHeaders() })
+    await loadZaiAccounts()
+    showToast(account.enabled === false ? t('msg.accountEnabled') : t('msg.accountDisabled'))
+  } catch (error) {
+    showToast(t('msg.accountToggleFailed') + (error.response?.data?.error || error.message), 'error')
+  }
+}
+
+const resetZaiAccount = async (email) => {
+  try {
+    await axios.post('/api/zai/resetAccount', { email }, { headers: zaiAuthHeaders() })
+    await loadZaiAccounts()
+    showToast(t('msg.accountResetSuccess'))
+  } catch (error) {
+    showToast(t('msg.accountResetFailed') + (error.response?.data?.error || error.message), 'error')
+  }
+}
+
+const probeZaiAccount = async (email) => {
+  try {
+    const res = await axios.post('/api/zai/probeAccount', { email }, { headers: zaiAuthHeaders() })
+    probeResults.value = { ...probeResults.value, [email]: res.data }
+    showToast(res.data.available ? t('msg.probeOk') : t('msg.probeWarn'), res.data.available ? 'success' : 'warning')
+  } catch (error) {
+    showToast(t('msg.probeFailed') + (error.response?.data?.error || error.message), 'error')
   }
 }
 

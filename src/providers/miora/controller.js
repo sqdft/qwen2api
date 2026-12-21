@@ -4,6 +4,9 @@ const config = require('../../config/index.js')
 const { logger } = require('../../utils/logger')
 const { stripMioraPrefix, bridgeBaseUrl, bridgeHeaders, useBridge } = require('./models.js')
 const driver = require('./browser.js')
+const mioraStats = require('./stats.js')
+const usageLedger = require('../../utils/usage-ledger.js')
+const { getRequestModel } = require('../../utils/request-context.js')
 
 /**
  * miora 聊天处理。两种模式：
@@ -114,6 +117,10 @@ const handleNative = async (req, res, raw, stream) => {
         total_tokens: promptTokens + completionTokens
     }
     logger.info(`miora 补全完成：model=${outcome.model} 耗时=${((Date.now() - started) / 1000).toFixed(1)}s`, 'MIORA')
+    try {
+        mioraStats.accumulateStats(upstreamModel, { input: promptTokens, output: completionTokens })
+        usageLedger.record({ model: getRequestModel() || upstreamModel, channel: 'miora', input: promptTokens, output: completionTokens, calls: 1 })
+    } catch (_) { /* 统计失败不影响响应 */ }
 
     if (!stream) {
         return res.json({

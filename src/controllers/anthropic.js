@@ -10,6 +10,8 @@ const {
   createToolCallStreamParser
 } = require('../utils/tool-prompt.js');
 const { logger } = require('../utils/logger');
+const usageLedger = require('../utils/usage-ledger.js');
+const { getRequestModel } = require('../utils/request-context.js');
 const {
   analyzeAnthropicCompatibility,
   buildAnthropicCompatibilityHeaders
@@ -25,14 +27,16 @@ const {
  */
 const attributeChatUsage = (account, promptTokens, completionTokens) => {
   if (!account || !account.email) return;
+  const input = Number(promptTokens) || 0;
+  const output = Number(completionTokens) || 0;
   try {
-    accountManager.accumulateStats(account.email, 'chat', {
-      input: Number(promptTokens) || 0,
-      output: Number(completionTokens) || 0
-    });
+    accountManager.accumulateStats(account.email, 'chat', { input, output });
   } catch (e) {
     // 静默
   }
+  try {
+    usageLedger.record({ model: getRequestModel(), channel: 'qwen', input, output, calls: 1 });
+  } catch (_) {}
 };
 
 /**

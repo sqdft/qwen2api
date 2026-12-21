@@ -6,7 +6,8 @@ const { logger } = require('../utils/logger')
 const normalizeFilters = (query = {}) => ({
   level: String(query.level || '').trim(),
   module: String(query.module || '').trim(),
-  search: String(query.search || '').trim()
+  search: String(query.search || '').trim(),
+  requestId: String(query.requestId || '').trim()
 })
 
 const normalizeLimit = (value, fallback = 300) => {

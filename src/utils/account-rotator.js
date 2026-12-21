@@ -274,6 +274,11 @@ class AccountRotator {
       return false
     }
 
+    // 用户手动停用的账号：不参与轮询（保留凭据与统计，可随时重新启用）
+    if (account.enabled === false) {
+      return false
+    }
+
     // 凭据无法自愈（如 qwen 账号没有绑定 profile，keeper 供不了新鲜 token）：
     // 跳过它，避免轮询把请求派给注定失败的账号。重新绑定后该标记会被清除。
     if (account.credentialsUnavailable) {

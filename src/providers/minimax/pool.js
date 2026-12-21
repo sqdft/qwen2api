@@ -328,6 +328,14 @@ class MinimaxAccountPool {
 
     markCooldown(account, ms = 30_000) { if (account) this.cooldowns.set(account.id, Date.now() + Math.max(ms, 0)) }
 
+    /** 清除账号冷却标记（手动恢复用） */
+    clearCooldown(id) {
+        const account = this.accounts.find(item => item.id === id)
+        if (!account) return { ok: false, error: 'MiniMax 账号不存在' }
+        this.cooldowns.delete(account.id)
+        return { ok: true }
+    }
+
     getHealthStats() {
         const now = Date.now()
         const enabled = this.accounts.filter(account => account.enabled !== false).length
