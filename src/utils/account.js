@@ -1185,6 +1185,7 @@ class Account {
 
     /**
      * 移除账户
+     * 先落盘删除、再改内存：旧实现只改内存，重启后账号会从 data.json 复原。
      * @param {string} email - 邮箱地址
      * @returns {Promise<boolean>} 移除是否成功
      */
@@ -1194,6 +1195,20 @@ class Account {
             if (index === -1) {
                 logger.warn(`账户 ${email} 不存在`, 'ACCOUNT')
                 return false
+            }
+
+            // 取消待写入的 stats 定时器，避免删除后 5 秒又被写回
+            try {
+                this.dataPersistence.cancelPendingStats(email)
+            } catch (_) {}
+
+            // 环境变量模式没有可写存储：保持旧行为，只从内存移除
+            if (config.dataSaveMode !== 'none') {
+                const removed = await this.dataPersistence.deleteAccount(email)
+                if (!removed) {
+                    logger.error(`账户 ${email} 删除失败（持久化未完成），保留内存数据`, 'ACCOUNT')
+                    return false
+                }
             }
 
             // 从内存中移除

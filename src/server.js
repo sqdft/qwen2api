@@ -7,7 +7,6 @@ const { initSsxmodManager } = require('./utils/ssxmod-manager')
 const DataPersistence = require('./utils/data-persistence')
 const app = express()
 const path = require('path')
-const fs = require('fs')
 const modelsRouter = require('./routes/models.js')
 const chatRouter = require('./routes/chat.js')
 const responsesRouter = require('./routes/responses.js')
@@ -25,12 +24,8 @@ const healthRouter = require('./routes/health.js')
 const diagnosticsRouter = require('./routes/diagnostics.js')
 const usageRouter = require('./routes/usage.js')
 
-if (config.dataSaveMode === 'file') {
-  if (!fs.existsSync(path.join(__dirname, '../data/data.json'))) {
-    fs.writeFileSync(path.join(__dirname, '../data/data.json'), JSON.stringify({"accounts": [] }, null, 2))
-  }
-}
-
+// 首轮启动不再直接写 data.json：文件由 DataPersistence 在跨进程锁内按需创建，
+// 避免多个 worker 同时启动时互相覆盖。
 // 初始化 SSXMOD Cookie 管理器
 initSsxmodManager()
 

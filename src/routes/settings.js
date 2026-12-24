@@ -39,16 +39,31 @@ router.get('/settings', adminKeyVerify, async (req, res) => {
 
 // 添加普通API Key
 // Persist regular API keys separately so the .env admin key never changes on restart.
-const persistRegularKeys = async (regularKeys) => {
-  const normalized = [...new Set(regularKeys
-    .map(key => String(key || '').trim())
-    .filter(key => key && key !== config.adminKey))]
+const normalizeRegularKeys = (value) => [...new Set((Array.isArray(value) ? value : [])
+  .map(key => String(key || '').trim())
+  .filter(key => key && key !== config.adminKey))]
 
-  const persisted = await dataPersistence.saveSettings({ regularApiKeys: normalized })
-  if (!persisted) return false
-
-  config.apiKeys = [config.adminKey, ...normalized].filter(Boolean)
-  return true
+/**
+ * 在锁内基于最新持久化列表增删普通 Key。
+ * 旧实现用本进程 config.apiKeys 整份覆盖，多个 worker 同时操作时会丢 Key。
+ */
+const mutateRegularKeys = async (mutate) => {
+  let outcome = { ok: false, next: [] }
+  const persisted = await dataPersistence.mutateSettings((settings) => {
+    // 旧版数据把普通 Key 存在 settings.apiKeys 里，尚未写入 regularApiKeys：
+    // 此时用内存中的列表兜底，避免面板看得见、删除却报「不存在」
+    const current = Array.isArray(settings.regularApiKeys)
+      ? normalizeRegularKeys(settings.regularApiKeys)
+      : normalizeRegularKeys(config.apiKeys.filter(key => key !== config.adminKey))
+    const result = mutate(current) || {}
+    const next = normalizeRegularKeys(result.next)
+    outcome = { ...result, next }
+    settings.regularApiKeys = next
+    return settings
+  })
+  if (!persisted) return { ok: false, next: outcome.next }
+  config.apiKeys = [config.adminKey, ...outcome.next].filter(Boolean)
+  return outcome
 }
 
 const validateRegularKey = (apiKey) => {
@@ -56,24 +71,24 @@ const validateRegularKey = (apiKey) => {
   if (!normalized) return { error: 'API Key 不能为空' }
   if (normalized.length < 12) return { error: 'API Key 长度不能少于 12 位' }
   if (/\s/.test(normalized)) return { error: 'API Key 不能包含空格' }
-  if (config.apiKeys.includes(normalized)) return { error: 'API Key 已存在' }
   return { apiKey: normalized }
 }
 
 // Generate a regular key for Codex, Hermes, and other external agents.
 router.post('/generateRegularKey', adminKeyVerify, async (req, res) => {
   try {
-    let apiKey
-    do {
-      apiKey = `sk-qwen-${crypto.randomBytes(24).toString('hex')}`
-    } while (config.apiKeys.includes(apiKey))
-
-    const regularKeys = config.apiKeys.filter(key => key !== config.adminKey)
-    if (!await persistRegularKeys([...regularKeys, apiKey])) {
+    const outcome = await mutateRegularKeys((current) => {
+      let apiKey
+      do {
+        apiKey = `sk-qwen-${crypto.randomBytes(24).toString('hex')}`
+      } while (config.apiKeys.includes(apiKey) || current.includes(apiKey))
+      return { ok: true, next: [...current, apiKey], apiKey }
+    })
+    if (!outcome.ok) {
       return res.status(500).json({ error: 'API Key 持久化失败，请检查数据存储配置' })
     }
 
-    res.status(201).json({ apiKey, message: 'API Key 生成成功' })
+    res.status(201).json({ apiKey: outcome.apiKey, message: 'API Key 生成成功' })
   } catch (error) {
     logger.error('生成 API Key 失败', 'CONFIG', '', error)
     res.status(500).json({ error: error.message })
@@ -85,12 +100,15 @@ router.post('/addRegularKey', adminKeyVerify, async (req, res) => {
   try {
     const validation = validateRegularKey(req.body.apiKey)
     if (validation.error) {
-      const status = validation.error.includes('已存在') ? 409 : 400
-      return res.status(status).json({ error: validation.error })
+      return res.status(400).json({ error: validation.error })
     }
 
-    const regularKeys = config.apiKeys.filter(key => key !== config.adminKey)
-    if (!await persistRegularKeys([...regularKeys, validation.apiKey])) {
+    const outcome = await mutateRegularKeys((current) => {
+      if (current.includes(validation.apiKey)) return { ok: false, reason: 'exists', next: current }
+      return { ok: true, next: [...current, validation.apiKey] }
+    })
+    if (!outcome.ok) {
+      if (outcome.reason === 'exists') return res.status(409).json({ error: 'API Key 已存在' })
       return res.status(500).json({ error: 'API Key 持久化失败，请检查数据存储配置' })
     }
 
@@ -110,12 +128,12 @@ router.post('/deleteRegularKey', adminKeyVerify, async (req, res) => {
       return res.status(403).json({ error: '不能删除管理员密钥' })
     }
 
-    const regularKeys = config.apiKeys.filter(key => key !== config.adminKey)
-    if (!regularKeys.includes(apiKey)) {
-      return res.status(404).json({ error: 'API Key 不存在' })
-    }
-
-    if (!await persistRegularKeys(regularKeys.filter(key => key !== apiKey))) {
+    const outcome = await mutateRegularKeys((current) => {
+      if (!current.includes(apiKey)) return { ok: false, reason: 'missing', next: current }
+      return { ok: true, next: current.filter(key => key !== apiKey) }
+    })
+    if (!outcome.ok) {
+      if (outcome.reason === 'missing') return res.status(404).json({ error: 'API Key 不存在' })
       return res.status(500).json({ error: 'API Key 删除后持久化失败' })
     }
 
